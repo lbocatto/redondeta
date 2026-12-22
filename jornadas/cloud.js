@@ -7,6 +7,7 @@ export async function connect(config,{$,say,openSheet,session}){
  auth.languageCode='pt';
  const url=location.origin+location.pathname,form=$('login').querySelector('form');
  const link=location.href,finish=A.isSignInWithEmailLink(auth,link);
+ $('google').hidden=!config.google;
  if(finish){history.replaceState(null,'',url);form.querySelector('button').textContent='Confirmar e-mail';$('google').hidden=true}
  form.onsubmit=async e=>{
  e.preventDefault();const b=form.querySelector('button'),email=form.querySelector('input').value.trim();b.disabled=true;
@@ -46,6 +47,7 @@ export async function connect(config,{$,say,openSheet,session}){
  }catch{say('Não foi possível consultar a biblioteca.')}
  }
  async function save(raw){
+ if(!navigator.onLine)throw Error();
  const obj=JSON.parse(raw),id=obj.current.identidade;
  if(!obj.base||obj.rascunho_com_excedente||auth.currentUser!==user)throw Error();
  const chunks=[];
