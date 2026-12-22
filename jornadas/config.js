@@ -1,1 +1,1 @@
-export const config=null;
+export const config={"apiKey":"AIzaSyBRLoFu3ileyyXeKrXa-gt9-goLeOCDmTI","projectId":"redondeta-jornadas","authDomain":"redondeta-jornadas.firebaseapp.com","appId":"1:705891049645:web:77cecc6c8b7b4f10072624","google":false};
