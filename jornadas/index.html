@@ -1,0 +1,14 @@
+<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="origin"><title>Minhas jornadas • Redondeta</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#efe8d7;color:#183c38;font:16px/1.5 system-ui}main{max-width:810px;margin:5vh auto;padding:20px}a{color:inherit}h1,h2{font:normal 2rem Georgia;margin:0 0 12px}h1{font-size:clamp(34px,7vw,60px);margin-top:20px}small{letter-spacing:.15em}section{background:#fffcf3;padding:22px;border-radius:14px;border:1px solid #c7b994;margin:16px 0}button,input,.btn{display:inline-block;padding:11px 14px;font:inherit;border-radius:9px;border:1px solid #bca97f;margin:4px 0;max-width:100%;overflow-wrap:anywhere}button,.btn{cursor:pointer;background:#f8efd9;text-decoration:none;color:#163d37;font-weight:600}button:disabled{opacity:.55;cursor:wait}.primary{background:#155550;color:white}header{background:#163d37;color:white;padding:5px 12px}#session:not([hidden]){display:flex;flex-direction:column;height:100vh;height:100dvh}iframe{border:0;width:100%;flex:1}#msg:not(:empty){padding:12px;background:#ffe6a8;color:#312a16}p{margin:6px 0 12px}
+</style>
+<div role="status" id="msg"></div>
+<main id="home"><a href="../">✧ REDONDETA</a>　<small>MAP 15 • TESTE</small><h1>Minhas jornadas</h1>
+<section><h2>Uma personagem por vez</h2><p>Comece uma ficha ou abra a cópia privada da Triagem. Use dados fictícios durante os testes.</p>
+<button class="primary" id="nova">🪶 Criar personagem</button> <button id="abrir">📂 Abrir ficha privada</button><input hidden id="file" type="file" accept=".json,application/json,text/plain">
+<p>Sem conta, baixe sua cópia em <b>Ficha → Salvar personagem</b> antes de sair.</p></section>
+<section id="login" hidden><h2>Continuar em outro aparelho</h2><p>Entre com qualquer e-mail. Abra o link recebido e confirme o mesmo endereço.</p><form><input aria-label="E-mail" type="email" required autocomplete="email" placeholder="Seu e-mail"><button class="primary">Receber link</button></form><button id="google">Entrar com Google</button></section>
+<section id="library" hidden><h2>Versões salvas</h2><span id="who"></span> <button id="exit">Sair da conta</button><div id="rows"></div></section>
+<a class="btn" href="mapa.html" download>Baixar matriz para uso offline</a>
+</main><div id="session" hidden><header><button id="back">‹ Jornadas</button> <button hidden id="save">Salvar versão online</button> <span id="result" role="status"></span></header></div>
+<script type="module" src="app.js"></script></html>
