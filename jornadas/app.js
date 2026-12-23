@@ -396,6 +396,7 @@ function forceCloseSheetForSessionChange(bannerMsg = '', kind = '') {
     frame = null;
   }
   mapReady = false;
+  $('painelLink').close();pedidoLink='';
   mapDirty = false;
   busySave = false;
   pendingLoad = null;
@@ -414,6 +415,47 @@ function forceCloseSheetForSessionChange(bannerMsg = '', kind = '') {
 }
 
 let recoveredKey='';
+import {areas,serializar,render} from './leitura.js?v=035';
+let autoLink=false,pedidoLink='';
+const painel=$('painelLink'),actions=$('acoesLink'),infoLink=$('statusLink'),amostra=$('amostra');
+$('sairLink').onclick=()=>painel.close();
+painel.onclose=()=>{pedidoLink='';actions.replaceChildren();amostra.replaceChildren()};
+$('partilhar').onclick=pedirLink;
+function pedirLink(){
+ if(!activeSession?.verified||!currentLoadedVersionId||!currentCharId)return alert('Entre na conta e salve a personagem online primeiro.');
+ pedidoLink=createTabSessionId();painel.showModal();infoLink.textContent='Conferindo permissões…';
+ sendToMap({tipo:'online:prever',reqId:pedidoLink});
+}
+async function abrirLink(msg){
+ const sess=activeSession,id=currentCharId,v=currentLoadedVersionId,view=msg.leitura;
+ const atual=()=>sess===activeSession&&pedidoLink===msg.reqId&&painel.open&&id===currentCharId;
+ let link;
+ const button=(label,fn)=>{
+ const b=document.createElement('button');b.textContent=label;actions.append(b);
+ b.onclick=async()=>{b.disabled=true;try{await fn()}catch(e){if(atual())infoLink.textContent=e.message}finally{b.disabled=false}};
+ return b};
+ function draw(){
+ actions.replaceChildren();amostra.replaceChildren();infoLink.textContent='';
+ if(link){
+ const input=document.createElement('input');input.readOnly=true;input.value=new URL('ler.html#'+link.token,location.href).href;actions.append(input);
+ button('Copiar link',async()=>{input.select();await navigator.clipboard.writeText(input.value);if(atual())infoLink.textContent='Link copiado.'});
+ button('Revogar link',async()=>{if(!confirm('Encerrar a leitura por este link?'))return;
+ await sess.mudarLink(id,v,link.token,null);if(atual()){link=null;draw();infoLink.textContent='Link revogado.'}});
+ }
+ if(mapDirty||busySave||pendingSaveRequest){infoLink.textContent='Salve as alterações na conta antes de compartilhar.';return}
+ if(view.erro){infoLink.textContent=view.erro;button('Revisar permissões',()=>{painel.close();sendToMap({tipo:'online:permissoes'})});return}
+ const opts=new Set(link?.opcoes||['ficha','bolsa','percurso']);
+ const preview=()=>{amostra.replaceChildren();infoLink.textContent='Prévia da seleção';try{render(amostra,JSON.parse(serializar(view,[...opts])))}catch(e){infoLink.textContent=e.message}};
+ for(const [key,label] of Object.entries({...areas,...(view.retrato?{retrato:'Retrato'}:{})})){
+ const l=document.createElement('label'),x=document.createElement('input');x.type='checkbox';x.checked=opts.has(key);x.onchange=()=>{x.checked?opts.add(key):opts.delete(key);preview()};l.append(x,label);actions.append(l)}
+ button(link?'Atualizar seleção':'Criar link de leitura',async()=>{
+ if(mapDirty||busySave||v!==currentLoadedVersionId)throw Error('Salve e reabra o painel.');
+ const result=await sess.mudarLink(id,v,link?.token||'',[...opts],view);
+ if(atual()){link=result;draw();infoLink.textContent='Link ativo. Use Copiar link para enviar.'}});
+ preview();
+ }
+ try{link=await sess.consultarLink(id);if(atual())draw()}catch(e){if(atual())infoLink.textContent='Não foi possível consultar o compartilhamento. Abra a versão mais recente da biblioteca.'}
+}
 function openSheet(pacote = null, opcoes = {}) {
   recoveredKey=opcoes.draftKey||'';
   if (frame) return;
@@ -422,6 +464,7 @@ function openSheet(pacote = null, opcoes = {}) {
   setSessionStatus('Abrindo ficha…');
   clearPendingSaveWait();
   mapReady = false;
+  autoLink=!!opcoes.compartilhar;
   mapDirty = Boolean(opcoes && opcoes.iniciarComoPendente);
   busySave = false;
   activeSaveReqId = null;
@@ -440,7 +483,7 @@ function openSheet(pacote = null, opcoes = {}) {
   frame.id = 'mapFrame';
   frame.title = 'MAP 15 • Ficha da personagem';
   frame.sandbox = 'allow-scripts allow-modals allow-downloads allow-forms';
-  frame.src = 'mapa.html?v=034r2b';
+  frame.src = 'mapa.html?v=035';
   $('session').append(frame);
 }
 
@@ -509,8 +552,10 @@ window.addEventListener('message', async (ev) => {
   // Rejeitar mensagens obsoletas de outro editorSessionId que nao corresponda ao iframe ativo
   if (msg.editorSessionId && currentEditorSessionId && msg.editorSessionId !== currentEditorSessionId) return;
 
+  if(msg.tipo==='online:previa'&&msg.reqId===pedidoLink&&msg.personagemId===currentCharId){abrirLink(msg);return}
   if (msg.tipo === 'online:carregada') {
     if (msg.ok) {
+      if(autoLink){autoLink=false;setTimeout(pedirLink,50)}
       currentCharId = msg.personagemId || currentCharId;
       if (typeof msg.editSeq === 'number' && msg.editSeq > latestMapEditSeq) latestMapEditSeq = msg.editSeq;
       if (typeof msg.dirty === 'boolean') mapDirty = msg.dirty;
@@ -635,7 +680,7 @@ window.addEventListener('message', async (ev) => {
     setSessionStatus('Gravando na sua conta…');
 
     try {
-      const ctx = { ...(msg.contexto || {}), versaoBaseId: currentLoadedVersionId || '' };
+      const ctx = { leitura:msg.leitura, ...(msg.contexto || {}), versaoBaseId: currentLoadedVersionId || '' };
       const res = await withTimeout(
         sess.saveCharacter(msg.pacote, ctx),
         SAVE_COMMIT_TIMEOUT_MS,
@@ -962,6 +1007,10 @@ function renderCards() {
         if (!isSessionCurrent(mySeq, myUid)) return;
         openSheet(packet, { recordId: c.personagemId, versaoBaseId: c.ultimaVersaoId, modoAventura: false });
       }),
+      mkBtn('↗ Compartilhar','btn-ghost',async(sess,seq,u)=>{
+        const {packet}=await sess.loadVersion(c.personagemId,c.ultimaVersaoId);
+        if(isSessionCurrent(seq,u))openSheet(packet,{recordId:c.personagemId,versaoBaseId:c.ultimaVersaoId,compartilhar:true});
+      }),
       mkBtn('🕘 Histórico de versões', 'btn-ghost', async () => { await openHistoryModal(c); }),
       mkBtn('📑 Duplicar', 'btn-ghost', async (sess, mySeq, myUid) => {
         await sess.duplicateCharacter(c.personagemId, c.ultimaVersaoId);
@@ -1252,7 +1301,7 @@ refreshDraftsAndHome();
 
 import('./config.js').then(async ({ config }) => {
   if (!config) return;
-  const { connect } = await import('./cloud.js?v=034r2b');
+  const { connect } = await import('./cloud.js?v=035');
   await connect(config, {
     onInitAuthUI: ({ isFinishingLink, googleEnabled, sendEmailLink, signInGoogle, signOut }) => {
       const form = $('login').querySelector('form');

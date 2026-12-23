@@ -1,0 +1,17 @@
+<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex,nofollow"><meta name="referrer" content="no-referrer"><title>Redondeta • Personagem compartilhada</title><link rel="stylesheet" href="leitura.css?v=035">
+<body style="background:#154f49;margin:0;padding:4vw"><main class="leitura" style="max-width:760px;margin:auto">Abrindo personagem…</main>
+<script type="module">
+import {config} from './config.js';
+import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js';
+import {getFirestore,doc,onSnapshot} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
+import {render} from './leitura.js?v=035';
+const el=document.querySelector('main'), token=location.hash.slice(1);
+const unavailable=()=>el.textContent='Link indisponível. Peça uma nova leitura a quem compartilhou a personagem.';
+if(/^[a-f0-9]{48}$/.test(token)){
+ onSnapshot(doc(getFirestore(initializeApp(config)),'leituras',token),{includeMetadataChanges:true},s=>{
+ if(s.metadata.fromCache){el.textContent='Aguardando conexão…';return}
+ try{render(el,JSON.parse(s.data().texto))}catch{unavailable()}
+ },unavailable)
+}else unavailable();
+onhashchange=()=>location.reload();
+</script></body></html>

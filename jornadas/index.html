@@ -166,7 +166,7 @@ dialog::backdrop{background:rgba(13,34,46,.65)}
 <main id="home">
   <div class="top-nav">
     <a href="../">✧ REDONDETA</a>
-    <span class="badge-tag">MAP 15 v0.3.4-r2 • Biblioteca de Personagens</span>
+    <span class="badge-tag">MAP 15 v0.3.5 • Biblioteca de Personagens</span>
   </div>
 
   <h1>Minhas Jornadas</h1>
@@ -184,7 +184,7 @@ dialog::backdrop{background:rgba(13,34,46,.65)}
       <button class="primary" id="nova" type="button">🪶 Criar personagem</button>
       <a class="btn" id="triagemLink" href="https://script.google.com/macros/s/AKfycbzYtbo6ilhUrM8W7Xmzl-Y6MjLy0e2qKe9nLGZXBUdfSq-yhev_Ix53njVDML6yEJpR/exec" target="_blank" rel="noopener noreferrer">🧭 Iniciar pela Triagem</a>
       <button id="abrir" type="button">📂 Abrir ficha do aparelho</button>
-      <a class="btn btn-ghost" href="mapa.html?v=034r2b" download="MAP_15_Matriz_v034_r2.html">📄 Baixar matriz offline</a>
+      <a class="btn btn-ghost" href="mapa.html?v=035" download="MAP_15_Matriz_v034_r2.html">📄 Baixar matriz offline</a>
       <input hidden id="file" type="file" accept=".json,application/json,text/plain">
     </div>
     <p class="hint" id="offlineHint">Você pode usar a MAP sem conta. Nesse caso, clique em <strong>💾 Cópia privada</strong> antes de sair para guardar sua personagem.</p>
@@ -251,7 +251,7 @@ dialog::backdrop{background:rgba(13,34,46,.65)}
 <div id="session" hidden>
   <header class="session-bar">
     <div class="session-left">
-      <button id="back" type="button">‹ Minhas personagens</button>
+      <button id="partilhar" type="button">↗ Compartilhar</button> <button id="back" type="button">‹ Minhas personagens</button>
       <button hidden id="save" class="primary" type="button">☁️ Salvar na minha conta</button>
       <button id="quickBackup" type="button" title="Baixar cópia privada completa no seu aparelho">💾 Cópia privada</button>
     </div>
@@ -264,6 +264,9 @@ dialog::backdrop{background:rgba(13,34,46,.65)}
 
 <dialog id="historyModal" aria-label="Histórico de versões"></dialog>
 
-<script type="module" src="app.js?v=034r2b"></script>
-</body>
+<script type="module" src="app.js?v=035"></script>
+<link rel="stylesheet" href="leitura.css?v=035">
+<dialog id="painelLink" aria-label="Compartilhar personagem"><button style="float:right" id="sairLink">Fechar</button><h2>Compartilhar personagem</h2>
+<p>Qualquer pessoa com o link poderá ler e repassar esta seleção, sem entrar na conta. Cada salvamento online atualizará as seções escolhidas. Se a ficha deixar de permitir a leitura, o link será revogado.</p>
+<div id="acoesLink"></div><p id="statusLink" role="status"></p><div id="amostra" class="leitura"></div></dialog></body>
 </html>

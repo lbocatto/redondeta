@@ -1,0 +1,13 @@
+#painelLink{width:min(92vw,740px);max-height:88dvh;box-sizing:border-box;background:#fffaf0;color:#174941;padding:20px;overflow:auto;border:2px solid #bb9944;border-radius:18px}
+#painelLink::backdrop{background:#062c2ada}
+#acoesLink{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+#acoesLink label{display:flex;align-items:center;gap:4px}
+#acoesLink input[type=checkbox]{width:20px;height:20px;accent-color:#17574e}
+#acoesLink input[readonly]{width:100%;min-width:0}
+.leitura{padding:clamp(16px,4vw,38px);background:#fffaf0;border:1px solid #c3a663;border-radius:16px;color:#183e39;overflow-wrap:anywhere;font:17px/1.55 system-ui}
+.leitura:empty{display:none}
+.leitura img{display:block;margin:20px auto;max-width:100%;max-height:310px;border-radius:14px}
+.leitura h1,.leitura h2{font:normal 2em Georgia,serif;margin:16px 0}
+.leitura h2{font-size:1.45em;border-bottom:1px solid #c3a663;padding-bottom:8px}
+.leitura strong{display:block}
+.leitura p{white-space:pre-wrap;margin:0 0 16px}

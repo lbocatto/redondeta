@@ -1,3 +1,4 @@
+import {serializar} from './leitura.js?v=035';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js';
 import * as A from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
 import * as D from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
@@ -432,6 +433,10 @@ export async function connect(config, callbacks) {
           Object.assign(changes,{nome:prev.data().nome,especie:r.especie||'',povo:r.povo||'',familia:r.familia||'',papelSocial:r.papelSocial||'',nivel:r.nivel??null,narrativo:!!r.narrativo,retratoHash:r.retratoHash||'',retratoThumb:r.retratoThumb||'',ultimaVersaoId:other.versaoId,temRascunhoExcedente:!!prev.data().rascunho});
         }
         assertSameUser();
+        if(card.ultimaVersaoId===version.versaoId){
+          const link=(await tx.get(linkRef(card.personagemId))).data();assertSameUser();
+          if(link)apagarLink(tx,card.personagemId,link.token);
+        }
         for(let i=0;i<b.data().partes;i++)tx.delete(D.doc(target,'partes',String(i)));
         tx.delete(target);
         if(changes.totalVersoes===0)tx.delete(ref);else tx.update(ref,changes);
@@ -500,6 +505,31 @@ export async function connect(config, callbacks) {
       };
     }
 
+
+    const linkRef=id=>D.doc(db,'jornadas',uid,'links',id);
+    const ownerRef=t=>D.doc(db,'donosLeitura',t);
+    const publicRef=t=>D.doc(db,'leituras',t);
+    async function consultarLink(id){
+      assertSameUser();const snap=await D.getDocFromServer(linkRef(id));assertSameUser();return snap.data()||null;
+    }
+    function apagarLink(tx,id,t){
+      tx.delete(linkRef(id));tx.delete(publicRef(t));
+    }
+    async function mudarLink(id,version,anterior,opcoes,view){
+      assertSameUser();
+      const token=anterior||Array.from(crypto.getRandomValues(new Uint8Array(24)),n=>n.toString(16).padStart(2,'0')).join('');
+      const result=await D.runTransaction(db,async tx=>{
+        const old=(await tx.get(linkRef(id))).data();
+        const card=(await tx.get(D.doc(charsCol,id))).data();assertSameUser();
+        if((old?.token||'')!==anterior||!card)throw Error('Reabra o painel para atualizar o link.');
+        if(!opcoes){if(old)apagarLink(tx,id,token);return null}
+        if(card.ultimaVersaoId!==version)throw Error('Abra a versão mais recente para compartilhar.');
+        const texto=serializar(view,opcoes);
+        if(!old)tx.set(ownerRef(token),{uid,cid:id});
+        tx.set(linkRef(id),{token,opcoes});tx.set(publicRef(token),{texto,version});
+        return {token,opcoes};
+      });assertSameUser();return result;
+    }
     async function saveCharacter(packet, contexto = {}) {
       assertSameUser();
       if (!navigator.onLine) {
@@ -556,6 +586,7 @@ export async function connect(config, callbacks) {
           assertSameUser();
           const prevCharSnap = await tx.get(charRef);
           assertSameUser();
+          const link=(await tx.get(linkRef(charId))).data();assertSameUser();
           const prevData = prevCharSnap.exists() ? prevCharSnap.data() : null;
           const prevTotal = prevData ? (Number(prevData.totalVersoes) || 0) : 0;
           const nextNum = prevTotal + 1;
@@ -563,6 +594,12 @@ export async function connect(config, callbacks) {
           const houveConcorrencia = Boolean(expectedBaseVersionId && prevData && versaoAnteriorId && versaoAnteriorId !== expectedBaseVersionId);
 
           const verRef = D.doc(verCol);
+          if(link){
+            let texto;
+            try{texto=serializar(contexto.leitura,link.opcoes)}catch{}
+            if(texto)tx.set(publicRef(link.token),{texto,version:verRef.id});
+            else apagarLink(tx,charId,link.token);
+          }
           const verId = verRef.id;
 
           const resumo = {
@@ -657,7 +694,7 @@ export async function connect(config, callbacks) {
     callbacks.onSessionChange({
       user, verified: true, email: user.email || '', sessionSeq: myCloudSeq,
       listCharacters, listVersions, loadVersion, loadLegacyVersion, deleteVersion, removeRevision,
-      saveCharacter, duplicateCharacter, setArchived
+      consultarLink, mudarLink, saveCharacter, duplicateCharacter, setArchived
     });
   });
 }
