@@ -161,7 +161,7 @@ export async function connect(config, callbacks) {
   const app = initializeApp(config);
   const auth = A.getAuth(app);
   const db = D.getFirestore(app);
-  await A.setPersistence(auth, A.browserSessionPersistence);
+  const persist = remember => A.setPersistence(auth, remember ? A.browserLocalPersistence : A.browserSessionPersistence);
   auth.languageCode = 'pt';
 
   const cleanUrl = location.origin + location.pathname;
@@ -171,17 +171,22 @@ export async function connect(config, callbacks) {
 
   callbacks.onInitAuthUI({
     isFinishingLink,
-    googleEnabled: Boolean(config.google),
-    sendEmailLink: async (email) => {
+    googleEnabled: true,
+    useSessionOnly:()=>persist(false),
+    sendEmailLink: async (email,remember) => {
       if (isFinishingLink) {
+        await persist(remember);
         await A.signInWithEmailLink(auth, email, currentHref);
         return { finished: true, message: 'Conta confirmada com sucesso.' };
       }
       await A.sendSignInLinkToEmail(auth, email, { url: cleanUrl, handleCodeInApp: true });
       return { finished: false, message: 'Link enviado. Confira seu e-mail e abra o link neste mesmo navegador.' };
     },
-    signInGoogle: async () => {
-      await A.signInWithPopup(auth, new A.GoogleAuthProvider());
+    signInGoogle: async (remember) => {
+      const provider=new A.GoogleAuthProvider();
+      provider.setCustomParameters({prompt:'select_account'});
+      await persist(remember);
+      await A.signInWithPopup(auth,provider);
     },
     signOut: async () => {
       await A.signOut(auth);

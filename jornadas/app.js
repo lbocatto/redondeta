@@ -1239,8 +1239,12 @@ $('autoDraftToggle').onchange = (ev) => {
     ? 'Rascunho automático ativado neste aparelho (proteção contra fechamento acidental).'
     : 'Rascunho automático pausado. Lembre de salvar na conta ou baixar cópia privada antes de sair.', 'ok');
 };
+let sessionOnly=async()=>{};
 $('clearDraftsBtn').onclick = async () => {
   if (!confirm('Ativar modo computador compartilhado? Isso desativa o rascunho automático e apaga os rascunhos temporários guardados neste navegador (suas versões salvas na conta permanecem intactas).')) return;
+  $('remember').checked=false;
+  try{localStorage.removeItem('redondeta-link-pref')}catch{}
+  if(activeSession)try{await sessionOnly()}catch{showBanner('Não foi possível alterar a sessão. Saia da conta antes de deixar o aparelho.', 'err');return}
   writeAutoDraftPref(false);
   await clearAllLocalDrafts(null);
   cachedDrafts = [];
@@ -1301,12 +1305,35 @@ refreshDraftsAndHome();
 
 import('./config.js').then(async ({ config }) => {
   if (!config) return;
-  const { connect } = await import('./cloud.js?v=035');
+  const { connect } = await import('./cloud.js?v=0351');
   await connect(config, {
-    onInitAuthUI: ({ isFinishingLink, googleEnabled, sendEmailLink, signInGoogle, signOut }) => {
+    onInitAuthUI: ({ isFinishingLink, googleEnabled, sendEmailLink, signInGoogle, signOut, useSessionOnly }) => {
+      sessionOnly=useSessionOnly;
+      const remember=$('remember'),google=$('google');
+      const pref='redondeta-link-pref';
+      function failure(e){
+        const code=e?.code||'';
+        const messages={
+          'auth/quota-exceeded':'O limite de envios foi atingido. Entre com Google se o seu endereço for uma Conta Google ou aguarde a renovação da cota.',
+          'auth/too-many-requests':'Muitas tentativas. Aguarde antes de pedir outro link ou entre com Google.',
+          'auth/invalid-email':'Confira o endereço de e-mail.',
+          'auth/network-request-failed':'Verifique sua conexão e tente novamente.',
+          'auth/popup-blocked':'Permita pop-ups para este site ou abra a página diretamente no Chrome ou Safari.',
+          'auth/popup-closed-by-user':'A janela de login foi fechada antes da confirmação.',
+          'auth/unauthorized-domain':'Este endereço do site não está autorizado. Abra Minhas Jornadas em lbocatto.github.io.',
+          'auth/invalid-action-code':'Confira se usou o mesmo e-mail e se o link ainda é válido.',
+          'auth/expired-action-code':'O link expirou. Entre com Google ou peça outro link.',
+          'auth/account-exists-with-different-credential':'Entre pelo link do e-mail já cadastrado.'
+        };
+        showBanner((messages[code]||'Não foi possível concluir o acesso. Confira a conexão e o método escolhido.')+(/^auth\/[a-z-]+$/.test(code)?' ('+code+')':''),'err');
+      }
       const form = $('login').querySelector('form');
       const btn = form.querySelector('button');
-      $('google').hidden = !googleEnabled || isFinishingLink;
+      google.hidden=!googleEnabled;
+      if(isFinishingLink){
+        $('linkHint').textContent='Para confirmar o link, digite abaixo o mesmo e-mail que recebeu a mensagem.';
+        try{remember.checked=Number(localStorage.getItem(pref))>Date.now();localStorage.removeItem(pref)}catch{}
+      }
       if (isFinishingLink) {
         btn.textContent = 'Confirmar meu e-mail';
         showBanner('Digite o mesmo e-mail usado para pedir o link e confirme para entrar.');
@@ -1314,12 +1341,26 @@ import('./config.js').then(async ({ config }) => {
       form.onsubmit = async (e) => {
         e.preventDefault();
         const email = form.querySelector('input').value.trim();
-        btn.disabled = true;
-        try { const r = await sendEmailLink(email); showBanner(r.message, 'ok'); }
-        catch { showBanner(isFinishingLink ? 'Confira o endereço digitado ou solicite um novo link de acesso.' : 'Não foi possível enviar o link agora. Confira o e-mail e tente novamente.', 'err'); }
-        finally { btn.disabled = false; }
+        if(btn.disabled)return;
+        btn.disabled=google.disabled=true;
+        let sent=false;
+        try{
+          const keep=remember.checked;
+          const r=await sendEmailLink(email,keep);sent=!r.finished;
+          if(sent)try{if(keep)localStorage.setItem(pref,String(Date.now()+900000));else localStorage.removeItem(pref)}catch{}
+          showBanner(r.message,'ok');
+        }catch(e){failure(e)}
+        finally{
+          google.disabled=false;
+          if(sent){btn.textContent='Link enviado';setTimeout(()=>{btn.disabled=false;btn.textContent='Receber outro link'},60000)}
+          else btn.disabled=false;
+        }
       };
-      $('google').onclick = async () => { try { await signInGoogle(); } catch { showBanner('Acesso com conta Google não concluído.', 'err'); } };
+      google.onclick=async()=>{
+        google.disabled=true;
+        try{await signInGoogle(remember.checked);showBanner('Conta conectada.','ok')}
+        catch(e){failure(e)}finally{google.disabled=false}
+      };
       $('exit').onclick = async () => {
         const leavingScope = getScopeKey();
         const unconsolidatedDrafts = await listLocalDraftsForScope(leavingScope);

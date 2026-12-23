@@ -166,7 +166,7 @@ dialog::backdrop{background:rgba(13,34,46,.65)}
 <main id="home">
   <div class="top-nav">
     <a href="../">✧ REDONDETA</a>
-    <span class="badge-tag">MAP 15 v0.3.5 • Biblioteca de Personagens</span>
+    <span class="badge-tag">MAP 15 v0.3.5.1 • Biblioteca de Personagens</span>
   </div>
 
   <h1>Minhas Jornadas</h1>
@@ -200,15 +200,16 @@ dialog::backdrop{background:rgba(13,34,46,.65)}
 
   <section id="login" hidden>
     <h2>Entrar na sua conta</h2>
-    <p>Use qualquer e-mail pessoal ou institucional para guardar suas personagens e continuar em outro aparelho. Abra o link recebido neste mesmo navegador.</p>
+    <p>Entre com a mesma conta que usou para salvar a personagem. Cada e-mail tem sua própria biblioteca.</p>
+    <label style="display:flex;align-items:center;gap:8px;margin-bottom:14px"><input style="width:20px;height:20px" type="checkbox" id="remember"> Manter minha conta conectada neste aparelho pessoal</label>
+    <button class="primary" id="google" type="button" hidden>Entrar com Google</button>
+    <p id="linkHint">Ou receba um link por e-mail. Abra o link neste navegador e continue na aba que ele abrir.</p>
     <form class="login-form">
       <input aria-label="Seu endereço de e-mail" type="email" required autocomplete="email" placeholder="seu@email.com">
       <button class="primary" type="submit">Receber link de acesso</button>
     </form>
-    <div class="actions-row">
-      <button id="google" type="button" hidden>Entrar com Google</button>
-    </div>
-    <p class="hint">Dica: caso o e-mail demore alguns segundos, confira também a pasta de spam.</p>
+
+    <p class="hint">O envio de links tem limite diário. Se já pediu um, confira a caixa de entrada e o spam.</p>
   </section>
 
   <section id="library" hidden>
@@ -264,7 +265,7 @@ dialog::backdrop{background:rgba(13,34,46,.65)}
 
 <dialog id="historyModal" aria-label="Histórico de versões"></dialog>
 
-<script type="module" src="app.js?v=035"></script>
+<script type="module" src="app.js?v=0351"></script>
 <link rel="stylesheet" href="leitura.css?v=035">
 <dialog id="painelLink" aria-label="Compartilhar personagem"><button style="float:right" id="sairLink">Fechar</button><h2>Compartilhar personagem</h2>
 <p>Qualquer pessoa com o link poderá ler e repassar esta seleção, sem entrar na conta. Cada salvamento online atualizará as seções escolhidas. Se a ficha deixar de permitir a leitura, o link será revogado.</p>
