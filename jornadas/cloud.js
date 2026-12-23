@@ -227,6 +227,21 @@ export async function connect(config, callbacks) {
       assertSameUser();
       return {characters:[],legacy:snap.docs.map(d=>({id:d.id,nome:d.data().nome,data:d.data().data.toDate()}))};
     }
+    async function deleteVersion(id) {
+      assertSameUser();
+      const ref = D.doc(legacyCol, id);
+      const snap = await D.getDocFromServer(ref);
+      assertSameUser();
+      if (!snap.exists()) return;
+      const count = snap.data().partes;
+      if (!Number.isInteger(count) || count < 1 || count > 12) throw Error();
+      const batch = D.writeBatch(db);
+      for (let i=0; i<count; i++) batch.delete(D.doc(ref,'partes',String(i)));
+      batch.delete(ref);
+      await batch.commit();
+      assertSameUser();
+    }
+
     async function loadLegacyVersion(legacyId) {
       assertSameUser();
       const legRef = D.doc(legacyCol, legacyId);
@@ -269,6 +284,6 @@ export async function connect(config, callbacks) {
       assertSameUser();
       return {personagemId:charId,versaoId:ref.id,rascunho:!!packet.rascunho_com_excedente};
     }
-    callbacks.onSessionChange({user,verified:true,email:user.email||'',sessionSeq:myCloudSeq,listCharacters,loadLegacyVersion,saveCharacter});
+    callbacks.onSessionChange({user,verified:true,email:user.email||'',sessionSeq:myCloudSeq,listCharacters,loadLegacyVersion,saveCharacter,deleteVersion});
   });
 }

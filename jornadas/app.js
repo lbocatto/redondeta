@@ -486,7 +486,33 @@ function renderCards() {
         showBanner((err && err.message) || 'Não foi possível abrir a versão anterior.', 'err');
       } finally { if (isSessionCurrent(mySeq, myUid)) b.disabled = false; }
     };
-    legRows.append(b);
+    const row = document.createElement('div');
+    row.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px';
+    b.style.cssText = 'overflow-wrap:anywhere;max-width:100%;white-space:normal';
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'btn-sm btn-ghost';
+    remove.textContent = 'Excluir versão';
+    remove.style.color = '#922e25';
+    remove.setAttribute('aria-label','Excluir versão de ' + b.textContent);
+    remove.onclick = async () => {
+      const seq = sessionSeq, uid = getSessionUid(), sess = activeSession;
+      if (!uid || !sess?.verified || !confirm('Excluir definitivamente da sua conta?\n\n' + b.textContent + '\n\nSó esta versão será apagada. As outras versões e as cópias baixadas serão mantidas. Esta ação não pode ser desfeita.')) return;
+      b.disabled = remove.disabled = true;
+      try {
+        await sess.deleteVersion(leg.id);
+        if (!isSessionCurrent(seq,uid)) return;
+        row.remove();
+        showBanner('Versão excluída da conta.', 'ok');
+        await refreshLibrary();
+      } catch {
+        if (!isSessionCurrent(seq,uid)) return;
+        showBanner('Não foi possível confirmar a exclusão. Atualize a lista e confira.', 'err');
+        b.disabled = remove.disabled = false;
+      }
+    };
+    row.append(b,remove);
+    legRows.append(row);
   }
 }
 
@@ -647,7 +673,7 @@ $('refreshBtn').onclick = () => refreshLibrary();
 
 import('./config.js').then(async ({ config }) => {
   if (!config) return;
-  const { connect } = await import('./cloud.js?r3');
+  const { connect } = await import('./cloud.js?delete1');
   await connect(config, {
     onInitAuthUI: ({ isFinishingLink, googleEnabled, sendEmailLink, signInGoogle, signOut }) => {
       const form = $('login').querySelector('form');
