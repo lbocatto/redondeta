@@ -1,15 +1,218 @@
-<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="origin"><title>Minhas jornadas • Redondeta</title>
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="origin">
+<title>Minhas Jornadas • Redondeta</title>
 <style>
 [hidden]{display:none!important}
-*{box-sizing:border-box}body{margin:0;background:#efe8d7;color:#183c38;font:16px/1.5 system-ui}main{max-width:810px;margin:5vh auto;padding:20px}a{color:inherit}h1,h2{font:normal 2rem Georgia;margin:0 0 12px}h1{font-size:clamp(34px,7vw,60px);margin-top:20px}small{letter-spacing:.15em}section{background:#fffcf3;padding:22px;border-radius:14px;border:1px solid #c7b994;margin:16px 0}button,input,.btn{display:inline-block;padding:11px 14px;font:inherit;border-radius:9px;border:1px solid #bca97f;margin:4px 0;max-width:100%;overflow-wrap:anywhere}button,.btn{cursor:pointer;background:#f8efd9;text-decoration:none;color:#163d37;font-weight:600}button:disabled{opacity:.55;cursor:wait}.primary{background:#155550;color:white}header{background:#163d37;color:white;padding:5px 12px}#session:not([hidden]){display:flex;flex-direction:column;height:100vh;height:100dvh}iframe{border:0;width:100%;flex:1}#msg:not(:empty){padding:12px;background:#ffe6a8;color:#312a16}p{margin:6px 0 12px}
+*{box-sizing:border-box}
+:root{
+  --bg:#efe8d7;
+  --paper:#fffcf3;
+  --paper-alt:#f6efde;
+  --ink:#183c38;
+  --ink-soft:#4a5d58;
+  --theme:#155550;
+  --theme-dark:#0f3f3b;
+  --gold:#c89c49;
+  --gold-soft:#f7ebd0;
+  --line:#c7b994;
+  --danger:#a12822;
+  --danger-bg:#fdeceb;
+  --ok:#1e6a4f;
+  --ok-bg:#e5f3ec;
+  --warn:#8a5210;
+  --warn-bg:#fdf0d5;
+  --radius:14px;
+}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+main{max-width:960px;margin:0 auto;padding:max(20px,env(safe-area-inset-top)) 16px max(36px,env(safe-area-inset-bottom))}
+a{color:inherit}
+h1,h2,h3{font-family:Georgia,'Times New Roman',serif;font-weight:400;margin:0 0 10px;line-height:1.18}
+h1{font-size:clamp(30px,6.5vw,52px);margin:14px 0 8px}
+h2{font-size:clamp(22px,4.5vw,28px)}
+p{margin:6px 0 12px}
+.top-nav{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:14px}
+.top-nav a{text-decoration:none;font-weight:700;letter-spacing:.08em}
+.badge-tag{letter-spacing:.12em;font-size:12px;color:var(--ink-soft);text-transform:uppercase;font-weight:600}
+section{background:var(--paper);padding:20px;border-radius:var(--radius);border:1.5px solid var(--line);margin:16px 0}
+button,input,.btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;
+  padding:10px 14px;font:inherit;border-radius:10px;border:1px solid #bca97f;
+  max-width:100%;overflow-wrap:anywhere;min-height:42px;
+}
+button,.btn{cursor:pointer;background:#f8efd9;text-decoration:none;color:var(--ink);font-weight:600;transition:background .15s,border-color .15s}
+button:hover,.btn:hover{background:#f0e3c3;border-color:var(--theme)}
+button:disabled{opacity:.55;cursor:wait}
+.primary{background:var(--theme);border-color:var(--theme);color:#fff}
+.primary:hover{background:var(--theme-dark);border-color:var(--theme-dark)}
+.btn-sm{padding:7px 11px;font-size:13.5px;min-height:36px;border-radius:8px}
+.btn-ghost{background:var(--paper);border-color:var(--line)}
+.btn-warn{background:var(--warn-bg);border-color:#d8b36a;color:var(--warn)}
+.actions-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+.status-banner{
+  position:sticky;top:0;z-index:40;padding:10px 16px;
+  background:#ffe6a8;color:#312a16;border-bottom:1px solid #d4b66a;font-weight:600;font-size:14.5px;
+}
+.status-banner.ok{background:var(--ok-bg);color:var(--ok);border-color:#98cfb8}
+.status-banner.err{background:var(--danger-bg);color:var(--danger);border-color:#df8a84}
+.hint{font-size:13.5px;color:var(--ink-soft)}
+.login-form{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
+.login-form input{flex:1 1 240px;background:#fff;font-size:16px}
+.lib-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px}
+.lib-user{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px}
+.lib-controls{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:10px 0 14px}
+.tab-pills{display:flex;gap:6px;flex-wrap:wrap}
+.tab-pill{background:var(--paper-alt);border:1px solid var(--line);font-size:13.5px;padding:7px 12px;min-height:36px}
+.tab-pill[aria-pressed="true"]{background:var(--theme);color:#fff;border-color:var(--theme)}
+.search-input{flex:1 1 200px;max-width:300px;background:#fff;padding:7px 12px;min-height:38px;font-size:16px}
+.cards-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:14px;margin-top:12px}
+.char-card{
+  background:#fffefb;border:1.5px solid var(--line);border-top:4px solid var(--theme);
+  border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px;
+}
+.char-card.archived{border-top-color:#8a8577;opacity:.92}
+.char-top{display:grid;grid-template-columns:68px minmax(0,1fr);gap:12px;align-items:start}
+.char-portrait{
+  width:68px;height:68px;border-radius:10px;object-fit:cover;
+  border:2px solid var(--theme);background:var(--paper-alt);
+  display:grid;place-items:center;font:700 22px Georgia,serif;color:var(--theme);overflow:hidden;
+}
+.char-portrait img{width:100%;height:100%;object-fit:cover;display:block}
+.char-meta{min-width:0}
+.char-meta h3{font-size:20px;margin:0 0 3px;overflow-wrap:anywhere}
+.char-sub{font-size:13px;color:var(--ink-soft);overflow-wrap:anywhere;line-height:1.35}
+.char-pills{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
+.pill{
+  display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:600;
+  padding:2px 8px;border-radius:999px;background:var(--paper-alt);border:1px solid var(--line);
+}
+.pill.ok{background:var(--ok-bg);border-color:#98cfb8;color:var(--ok)}
+.pill.warn{background:var(--warn-bg);border-color:#d8b36a;color:var(--warn)}
+.pill.muted{background:#ebe7dc;color:#5a564c}
+.char-date{font-size:12px;color:var(--ink-soft)}
+.char-actions{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:auto}
+.char-actions .full{grid-column:1/-1}
+.empty-box{padding:20px;text-align:center;background:var(--paper-alt);border:1px dashed var(--line);border-radius:10px;color:var(--ink-soft)}
+.legacy-box{margin-top:18px;padding-top:12px;border-top:1px dashed var(--line)}
+.legacy-box summary{cursor:pointer;font-weight:600;font-size:14px;color:var(--ink-soft)}
+#session:not([hidden]){display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden}
+.session-bar{
+  background:#163d37;color:#fff;padding:max(6px,env(safe-area-inset-top)) 12px 6px;
+  display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
+}
+.session-left,.session-right{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.session-bar button{min-height:36px;padding:6px 11px;font-size:13.5px}
+.session-status{font-size:13px;color:#f5ebd2;overflow-wrap:anywhere}
+iframe#mapFrame{border:0;width:100%;flex:1;min-height:0;background:#fffaf0}
+dialog{
+  border:1.5px solid var(--line);border-radius:14px;padding:20px;max-width:600px;width:min(94vw,600px);
+  max-height:86dvh;overflow:auto;background:var(--paper);color:var(--ink);
+  box-shadow:0 20px 60px rgba(15,35,32,.35);
+}
+dialog::backdrop{background:rgba(13,34,46,.65)}
+.ver-row{
+  border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:8px 0;
+  background:#fffefb;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;
+}
+.ver-info{min-width:0}
+.ver-info strong{display:block;font-size:14.5px}
+.ver-info small{display:block;font-size:12.5px;color:var(--ink-soft)}
+.ver-btns{display:flex;gap:6px;flex-wrap:wrap}
+@media(max-width:480px){
+  main{padding:14px 10px 28px}
+  section{padding:15px}
+  .cards-grid{grid-template-columns:1fr}
+  .char-actions{grid-template-columns:1fr}
+  .session-bar{padding:max(6px,env(safe-area-inset-top)) 8px 6px}
+}
 </style>
-<div role="status" id="msg"></div>
-<main id="home"><a href="../">✧ REDONDETA</a>　<small>MAP 15 • TESTE</small><h1>Minhas jornadas</h1>
-<section><h2>Uma personagem por vez</h2><p>Comece uma ficha ou abra a cópia privada da Triagem. Use dados fictícios durante os testes.</p>
-<button class="primary" id="nova">🪶 Criar personagem</button> <button id="abrir">📂 Abrir ficha privada</button><input hidden id="file" type="file" accept=".json,application/json,text/plain">
-<p>Sem conta, baixe sua cópia em <b>Ficha → Salvar personagem</b> antes de sair.</p></section>
-<section id="login" hidden><h2>Continuar em outro aparelho</h2><p>Entre com qualquer e-mail. Abra o link recebido e confirme o mesmo endereço.</p><form><input aria-label="E-mail" type="email" required autocomplete="email" placeholder="Seu e-mail"><button class="primary">Receber link</button></form><button id="google">Entrar com Google</button></section>
-<section id="library" hidden><h2>Versões salvas</h2><span id="who"></span> <button id="exit">Sair da conta</button><div id="rows"></div></section>
-<a class="btn" href="mapa.html" download>Baixar matriz para uso offline</a>
-</main><div id="session" hidden><header><button id="back">‹ Jornadas</button> <button hidden id="save">Salvar versão online</button> <span id="result" role="status"></span></header></div>
-<script type="module" src="app.js"></script></html>
+</head>
+<body>
+<div role="status" aria-live="polite" id="msg" class="status-banner" hidden></div>
+
+<main id="home">
+  <div class="top-nav">
+    <a href="../">✧ REDONDETA</a>
+    <span class="badge-tag">MAP 15 v0.3.3-r3 • Jornadas Integradas</span>
+  </div>
+
+  <h1>Minhas Jornadas</h1>
+
+  <section>
+    <h2>Criar ou continuar uma personagem</h2>
+    <p>Comece uma ficha em branco, abra uma personagem trazida da Triagem ou recupere suas aventuras guardadas na conta.</p>
+    <div class="actions-row">
+      <button class="primary" id="nova">🪶 Criar personagem</button>
+      <button id="abrir">📂 Abrir ficha do aparelho</button>
+      <a class="btn btn-ghost" href="mapa.html?r3" download="MAP_15_Matriz_v033_r3.html">📄 Baixar matriz offline</a>
+      <input hidden id="file" type="file" accept=".json,application/json,text/plain">
+    </div>
+    <p class="hint" id="offlineHint">Sem conta conectada, use <strong>☰ Ficha → Baixar cópia privada</strong> antes de fechar para guardar seu progresso.</p>
+  </section>
+
+  <section id="login" hidden>
+    <h2>Entrar para salvar na sua conta</h2>
+    <p>Use qualquer endereço de e-mail. Você receberá um link de entrada; abra-o neste mesmo navegador para continuar sua personagem no computador ou no celular.</p>
+    <form class="login-form">
+      <input aria-label="Seu endereço de e-mail" type="email" required autocomplete="email" placeholder="seu@email.com">
+      <button class="primary" type="submit">Receber link de acesso</button>
+    </form>
+    <div class="actions-row">
+      <button id="google" type="button" hidden>Entrar com Google</button>
+    </div>
+  </section>
+
+  <section id="library" hidden>
+    <div class="lib-head">
+      <div>
+        <h2 style="margin-bottom:2px">📚 Minhas Personagens</h2>
+        <div class="lib-user">
+          <span id="who"></span>
+          <span class="pill ok" id="connPill">Conectado</span>
+        </div>
+      </div>
+      <div class="actions-row" style="margin:0">
+        <button class="btn-sm btn-ghost" id="refreshBtn" type="button">↻ Atualizar</button>
+        <button class="btn-sm" id="exit" type="button">Sair da conta</button>
+      </div>
+    </div>
+
+    <div class="lib-controls" style="display:none">
+      <div class="tab-pills" role="group" aria-label="Filtrar personagens">
+        <button class="tab-pill" id="tabAtivas" type="button" aria-pressed="true">Ativas (<span id="cntAtivas">0</span>)</button>
+        <button class="tab-pill" id="tabArquivadas" type="button" aria-pressed="false">Arquivadas (<span id="cntArquivadas">0</span>)</button>
+      </div>
+      <input class="search-input" id="searchInput" type="search" aria-label="Buscar personagem por nome" placeholder="Buscar por nome…">
+    </div>
+
+    <div id="cards" class="cards-grid"></div>
+    <div id="emptyCards" class="empty-box" hidden>Nenhuma versão salva ainda. Crie uma nova ou abra uma ficha da Triagem para salvar aqui.</div>
+
+    <details open id="legacyWrap" class="legacy-box" hidden>
+      <summary>Versões salvas na conta</summary>
+      <p class="hint">Toque numa versão para continuar. Aqui aparecem as 100 mais recentes. Guarde também uma cópia privada.</p>
+      <div id="legacyRows"></div>
+    </details>
+  </section>
+</main>
+
+<div id="session" hidden>
+  <header class="session-bar">
+    <div class="session-left">
+      <button id="back" type="button">‹ Minhas personagens</button>
+      <button hidden id="save" class="primary" type="button">☁️ Salvar na minha conta</button>
+    </div>
+    <div class="session-right">
+      <span id="result" class="session-status" role="status" aria-live="polite"></span>
+    </div>
+  </header>
+</div>
+
+<dialog id="historyModal" aria-label="Histórico de versões"></dialog>
+
+<script type="module" src="app.js?r3"></script>
+</body>
+</html>
