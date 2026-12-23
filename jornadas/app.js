@@ -3,6 +3,20 @@ const ONLINE_CHANNEL = 'redondeta-online-v1';
 const SAVE_REQUEST_TIMEOUT_MS = 10000;
 const SAVE_COMMIT_TIMEOUT_MS = 30000;
 
+// Rascunho temporario local (IndexedDB no portal hospedeiro — 0 escritas extras no plano Spark!)
+const DRAFT_DB_NAME = 'redondeta_jornadas_rascunhos_v1';
+const DRAFT_STORE = 'rascunhos';
+const AUTO_DRAFT_PREF_KEY = 'redondeta_auto_draft_enabled';
+
+function createTabSessionId() {
+  const rnd = (globalThis.crypto && crypto.randomUUID)
+    ? crypto.randomUUID().replace(/-/g, '').slice(0, 16)
+    : Math.random().toString(36).slice(2, 12);
+  return 'tab-' + Date.now().toString(36) + '-' + rnd;
+}
+
+const tabSessionId = createTabSessionId();
+
 let frame = null;
 let mapReady = false;
 let pendingLoad = null;
@@ -10,15 +24,43 @@ let activeSession = null;
 let lastAuthenticatedUid = null;
 let sessionSeq = 0;
 let libraryRefreshSeq = 0;
+let currentStorageMode = 'v2';
 let busySave = false;
 let pendingSaveRequest = null;
 let pendingSaveTimer = null;
 let mapDirty = false;
 let activeSaveReqId = null;
+let currentCharId = null;
 let currentLoadedVersionId = null;
+let currentEditorSessionId = null;
+let latestMapEditSeq = 0;
+let currentBaseDraftRevId = '';
 let activeTab = 'ativas';
 let cachedChars = [];
 let cachedLegacy = [];
+let cachedDrafts = [];
+let autoDraftEnabled = readAutoDraftPref();
+
+function readAutoDraftPref() {
+  try {
+    const v = localStorage.getItem(AUTO_DRAFT_PREF_KEY);
+    return v === null ? true : v === '1';
+  } catch {
+    return true;
+  }
+}
+
+function writeAutoDraftPref(val) {
+  autoDraftEnabled = Boolean(val);
+  try { localStorage.setItem(AUTO_DRAFT_PREF_KEY, autoDraftEnabled ? '1' : '0'); } catch {}
+  const toggle = $('autoDraftToggle');
+  if (toggle) toggle.checked = autoDraftEnabled;
+}
+
+function getScopeKey(sess = activeSession) {
+  const uid = getSessionUid(sess);
+  return uid ? `uid:${uid}` : 'local';
+}
 
 function getSessionUid(sess = activeSession) {
   return (sess && sess.verified && sess.user) ? sess.user.uid : null;
@@ -34,11 +76,229 @@ function isSessionChangedError(err) {
   return Boolean(err && err.code === 'SESSION_CHANGED');
 }
 
+// ------------------------------------------------------------------------------
+// Banco local de rascunhos temporarios com controle transacional de revisao
+// (sempre isolado por scopeKey = uid:<uid> ou 'local', distinguivel entre abas e recarregamentos)
+// ------------------------------------------------------------------------------
+let draftDbPromise = null;
+function openDraftDB() {
+  if (draftDbPromise) return draftDbPromise;
+  draftDbPromise = new Promise((resolve) => {
+    try {
+      if (!window.indexedDB) { resolve(null); return; }
+      const req = indexedDB.open(DRAFT_DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(DRAFT_STORE)) {
+          db.createObjectStore(DRAFT_STORE, { keyPath: 'key' });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => resolve(null);
+    } catch { resolve(null); }
+  });
+  return draftDbPromise;
+}
+
+async function putLocalDraft(scopeKey, charId, pacote, meta = {}) {
+  if (!autoDraftEnabled || !charId || !pacote) return { stored: false, reason: 'disabled' };
+  const db = await openDraftDB();
+  if (!db) return { stored: false, reason: 'no_idb' };
+
+  const contexto = meta.contexto || {};
+  const edId = String(meta.editorSessionId || currentEditorSessionId || tabSessionId);
+  const eSeq = typeof meta.editSeq === 'number' ? meta.editSeq : 0;
+  const revId = String(meta.revId || `${edId}:${eSeq}`);
+  const key = `${scopeKey}::${charId}::${edId}`;
+  const rec = {
+    key,
+    scopeKey,
+    personagemId: charId,
+    tabSessionId,
+    editorSessionId: edId,
+    editSeq: eSeq,
+    revId,
+    baseDraftRevId: String(meta.baseDraftRevId || ''),
+    sessionSeq: typeof meta.sessionSeq === 'number' ? meta.sessionSeq : sessionSeq,
+    reqId: String(meta.reqId || ''),
+    apelido: String(contexto.apelido || (pacote.current && pacote.current.identidade && (pacote.current.identidade.apelido || pacote.current.identidade.nome_completo)) || 'Personagem sem nome').slice(0, 120),
+    rascunhoExcedente: Boolean(pacote.rascunho_com_excedente),
+    versaoBaseId: String(meta.versaoBaseId != null ? meta.versaoBaseId : (currentLoadedVersionId || '')),
+    salvoEm: Date.now(),
+    pacote
+  };
+
+  return new Promise((resolve) => {
+    let outcome = { stored: false, reason: 'aborted' };
+    try {
+      const tx = db.transaction(DRAFT_STORE, 'readwrite');
+      const store = tx.objectStore(DRAFT_STORE);
+      const getReq = store.get(key);
+      getReq.onsuccess = () => {
+        const existing = getReq.result;
+        // Nunca sobrescrever rascunho mais recente da mesma sessao de edicao com snapshot atrasado
+        if (
+          existing &&
+          existing.editorSessionId &&
+          existing.editorSessionId === edId &&
+          typeof existing.editSeq === 'number' &&
+          existing.editSeq > eSeq
+        ) {
+          outcome = { stored: false, reason: 'stale_snapshot', existingRevId: existing.revId || '' };
+          return;
+        }
+        if(recoveredKey && recoveredKey!==key && rec.baseDraftRevId){
+          const src=recoveredKey, q=store.get(src);
+          q.onsuccess=()=>{if(q.result?.scopeKey===scopeKey && q.result.revId===rec.baseDraftRevId)store.delete(src)};
+        }
+        store.put(rec);
+        outcome = { stored: true, revId };
+      };
+      tx.oncomplete = () => resolve(outcome);
+      tx.onerror = () => resolve({ stored: false, reason: 'tx_error' });
+      tx.onabort = () => resolve({ stored: false, reason: 'tx_abort' });
+    } catch { resolve({ stored: false, reason: 'exception' }); }
+  });
+}
+
+/**
+ * Comparacao e exclusao atomica dentro da MESMA transacao IndexedDB (readwrite).
+ * Exclui o rascunho SOMENTE se ele corresponder a revisao efetivamente salva ou anterior:
+ *  - mesma editorSessionId com existing.editSeq <= savedMeta.editSeq; OU
+ *  - exatamente o rascunho recuperado (existing.revId === savedMeta.baseDraftRevId) sem edicoes posteriores; OU
+ *  - rascunho legado sem revId/editorSessionId gravado antes do inicio do salvamento e sem edicoes posteriores.
+ * Em qualquer outro caso (edicao mais recente na mesma aba ou rascunho de outra aba), PRESERVA o rascunho.
+ */
+async function deleteLocalDraftIfNotNewer(scopeKey, charId, savedMeta = {}) {
+  if (!charId) return { deleted: false, preservedNewer: false, hadDraft: false };
+  const db = await openDraftDB();
+  if (!db) return { deleted: false, preservedNewer: false, hadDraft: false };
+
+  const key = `${scopeKey}::${charId}::${savedMeta.editorSessionId}`;
+  return new Promise((resolve) => {
+    let outcome = { deleted: false, preservedNewer: false, hadDraft: false };
+    try {
+      const tx = db.transaction(DRAFT_STORE, 'readwrite');
+      const store = tx.objectStore(DRAFT_STORE);
+      const getReq = store.get(key);
+      getReq.onsuccess = () => {
+        const existing = getReq.result;
+        if (!existing) {
+          outcome = { deleted: false, preservedNewer: false, hadDraft: false };
+          return;
+        }
+        const sameEditor = Boolean(
+          existing.editorSessionId &&
+          savedMeta.editorSessionId &&
+          existing.editorSessionId === savedMeta.editorSessionId
+        );
+        const isSameEditorNotNewer = sameEditor
+          && typeof existing.editSeq === 'number'
+          && typeof savedMeta.editSeq === 'number'
+          && existing.editSeq <= savedMeta.editSeq;
+
+        const isExactRecoveredBase = Boolean(
+          savedMeta.baseDraftRevId &&
+          existing.revId &&
+          existing.revId === savedMeta.baseDraftRevId
+        ) && !savedMeta.hasLocalNewerEdits;
+
+        const isLegacyNotNewer = !existing.editorSessionId
+          && !existing.revId
+          && !savedMeta.hasLocalNewerEdits
+          && typeof existing.salvoEm === 'number'
+          && typeof savedMeta.startedAt === 'number'
+          && existing.salvoEm <= savedMeta.startedAt;
+
+        if (isSameEditorNotNewer || isExactRecoveredBase || isLegacyNotNewer) {
+          store.delete(key);
+          outcome = { deleted: true, preservedNewer: false, hadDraft: true };
+        } else {
+          outcome = {
+            deleted: false,
+            preservedNewer: true,
+            hadDraft: true,
+            existingRevId: existing.revId || '',
+            existingEditorSessionId: existing.editorSessionId || '',
+            existingEditSeq: typeof existing.editSeq === 'number' ? existing.editSeq : null
+          };
+        }
+      };
+      tx.oncomplete = () => resolve(outcome);
+      tx.onerror = () => resolve({ deleted: false, preservedNewer: true, hadDraft: true, error: 'tx_error' });
+      tx.onabort = () => resolve({ deleted: false, preservedNewer: true, hadDraft: true, error: 'tx_abort' });
+    } catch { resolve({ deleted: false, preservedNewer: true, hadDraft: true, error: 'exception' }); }
+  });
+}
+
+async function deleteLocalDraftExplicit(scopeKey, charId, key, expectedRev) {
+  if (!charId) return;
+  const db = await openDraftDB();
+  if (!db) return;
+  
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(DRAFT_STORE, 'readwrite');
+      const store=tx.objectStore(DRAFT_STORE);
+      const q=store.get(key);
+      q.onsuccess=()=>{if(q.result?.scopeKey===scopeKey && q.result.revId===expectedRev)store.delete(key)};
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch { resolve(); }
+  });
+}
+
+async function listLocalDraftsForScope(scopeKey) {
+  const db = await openDraftDB();
+  if (!db) return [];
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(DRAFT_STORE, 'readonly');
+      const req = tx.objectStore(DRAFT_STORE).getAll();
+      req.onsuccess = () => {
+        const all = Array.isArray(req.result) ? req.result : [];
+        resolve(all.filter(x => x && x.scopeKey === scopeKey).sort((a, b) => (b.salvoEm || 0) - (a.salvoEm || 0)));
+      };
+      req.onerror = () => resolve([]);
+    } catch { resolve([]); }
+  });
+}
+
+async function clearAllLocalDrafts(scopeKeyOnly = null) {
+  const db = await openDraftDB();
+  if (!db) return;
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(DRAFT_STORE, 'readwrite');
+      const store = tx.objectStore(DRAFT_STORE);
+      if (!scopeKeyOnly) {
+        store.clear();
+      } else {
+        const req = store.getAllKeys();
+        req.onsuccess = () => {
+          for (const k of (req.result || [])) {
+            if (String(k).startsWith(`${scopeKeyOnly}::`)) store.delete(k);
+          }
+        };
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => resolve();
+    } catch { resolve(); }
+  });
+}
+
 function showBanner(text, kind = '') {
   const el = $('msg');
   el.textContent = text || '';
   el.className = 'status-banner' + (kind ? ' ' + kind : '');
   el.hidden = !text;
+}
+
+function setSaveBadge(text, stateClass = '') {
+  const b = $('saveStateBadge');
+  if (!b) return;
+  b.textContent = text;
+  b.className = 'save-badge' + (stateClass ? ' ' + stateClass : '');
 }
 
 function setSessionStatus(text) { $('result').textContent = text || ''; }
@@ -69,8 +329,10 @@ function withTimeout(promise, ms, errMessage) {
 }
 
 function fmtDate(dt) {
-  try { return dt instanceof Date ? dt.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : ''; }
-  catch { return ''; }
+  try {
+    const d = dt instanceof Date ? dt : new Date(dt);
+    return d.toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
+  } catch { return ''; }
 }
 
 function fmtBytes(n) {
@@ -111,6 +373,7 @@ function pushOnlineStateToMap(extraStatus = '') {
     tipo: 'online:estado',
     disponivel: authed,
     autenticado: authed,
+    rascunhoAuto: autoDraftEnabled,
     rotulo: '☁️ Salvar na minha conta',
     status
   });
@@ -137,24 +400,36 @@ function forceCloseSheetForSessionChange(bannerMsg = '', kind = '') {
   busySave = false;
   pendingLoad = null;
   activeSaveReqId = null;
+  currentCharId = null;
   currentLoadedVersionId = null;
+  currentEditorSessionId = null;
+  latestMapEditSeq = 0;
+  currentBaseDraftRevId = '';
   $('session').hidden = true;
   $('home').hidden = false;
+  setSaveBadge('Pronta', '');
   setSessionStatus('');
   syncSaveButtonState();
   if (bannerMsg) showBanner(bannerMsg, kind);
 }
 
+let recoveredKey='';
 function openSheet(pacote = null, opcoes = {}) {
+  recoveredKey=opcoes.draftKey||'';
   if (frame) return;
   showBanner('');
-  setSessionStatus('Carregando ficha…');
+  setSaveBadge('Carregando…', '');
+  setSessionStatus('Abrindo ficha…');
   clearPendingSaveWait();
   mapReady = false;
-  mapDirty = false;
+  mapDirty = Boolean(opcoes && opcoes.iniciarComoPendente);
   busySave = false;
   activeSaveReqId = null;
+  currentCharId = (opcoes && typeof opcoes.recordId === 'string') ? opcoes.recordId : null;
   currentLoadedVersionId = (opcoes && typeof opcoes.versaoBaseId === 'string') ? opcoes.versaoBaseId : null;
+  currentEditorSessionId = null;
+  latestMapEditSeq = 0;
+  currentBaseDraftRevId = (opcoes && typeof opcoes.baseDraftRevId === 'string') ? opcoes.baseDraftRevId : '';
   pendingLoad = pacote ? { pacote, opcoes } : null;
 
   $('home').hidden = true;
@@ -165,7 +440,7 @@ function openSheet(pacote = null, opcoes = {}) {
   frame.id = 'mapFrame';
   frame.title = 'MAP 15 • Ficha da personagem';
   frame.sandbox = 'allow-scripts allow-modals allow-downloads allow-forms';
-  frame.src = 'mapa.html?r3';
+  frame.src = 'mapa.html?v=034r2b';
   $('session').append(frame);
 }
 
@@ -176,11 +451,31 @@ function closeSheet(skipConfirm = false) {
     return;
   }
   if (!skipConfirm && mapDirty) {
-    if (!confirm('Voltar para Minhas Personagens? Alterações que ainda não foram salvas serão perdidas.')) return;
+    if (autoDraftEnabled) sendToMap({ tipo: 'online:pedir_rascunho' });
+    const msg = autoDraftEnabled
+      ? 'Há alterações ainda não salvas na sua conta. Um rascunho temporário foi guardado neste aparelho, mas recomenda-se salvar na conta ou baixar cópia privada antes de sair. Deseja voltar mesmo assim?'
+      : 'Voltar para Minhas Personagens? Alterações que ainda não foram salvas serão perdidas.';
+    if (!confirm(msg)) return;
   }
   forceCloseSheetForSessionChange('', '');
+  refreshDraftsAndHome();
   if (activeSession && activeSession.verified) refreshLibrary();
 }
+
+// Protecao contra fechamento acidental da aba com alteracoes pendentes (Caso Testudo)
+window.addEventListener('beforeunload', (ev) => {
+  if (frame && (mapDirty || busySave || pendingSaveRequest)) {
+    if (autoDraftEnabled && mapDirty) sendToMap({ tipo: 'online:pedir_rascunho' });
+    ev.preventDefault();
+    ev.returnValue = '';
+  }
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' && frame && mapDirty && autoDraftEnabled) {
+    sendToMap({ tipo: 'online:pedir_rascunho' });
+  }
+});
 
 window.addEventListener('message', async (ev) => {
   if (!frame || ev.source !== frame.contentWindow) return;
@@ -190,6 +485,8 @@ window.addEventListener('message', async (ev) => {
 
   if (msg.tipo === 'map:pronta') {
     mapReady = true;
+    currentEditorSessionId = (typeof msg.editorSessionId === 'string' && msg.editorSessionId) ? msg.editorSessionId : createTabSessionId();
+    latestMapEditSeq = typeof msg.editSeq === 'number' ? msg.editSeq : 0;
     pushOnlineStateToMap();
     if (pendingLoad) {
       const reqId = 'load-' + Date.now().toString(36);
@@ -198,20 +495,36 @@ window.addEventListener('message', async (ev) => {
       pendingLoad = null;
     } else {
       syncSaveButtonState();
-      setSessionStatus(activeSession && activeSession.verified
-        ? (navigator.onLine ? 'Pronta para edição' : 'Sem conexão — baixe sua cópia privada pelo menu Ficha.')
-        : 'Modo local');
+      if (!navigator.onLine) {
+        setSaveBadge('Sem conexão', 'offline');
+        setSessionStatus('Sem conexão — baixe sua cópia privada.');
+      } else {
+        setSaveBadge(activeSession && activeSession.verified ? 'Pronta' : 'Modo local', 'ok');
+        setSessionStatus(activeSession && activeSession.verified ? 'Nova ficha em branco' : 'Baixe cópia privada ao concluir');
+      }
     }
     return;
   }
 
+  // Rejeitar mensagens obsoletas de outro editorSessionId que nao corresponda ao iframe ativo
+  if (msg.editorSessionId && currentEditorSessionId && msg.editorSessionId !== currentEditorSessionId) return;
+
   if (msg.tipo === 'online:carregada') {
     if (msg.ok) {
-      mapDirty = false;
+      currentCharId = msg.personagemId || currentCharId;
+      if (typeof msg.editSeq === 'number' && msg.editSeq > latestMapEditSeq) latestMapEditSeq = msg.editSeq;
+      if (typeof msg.dirty === 'boolean') mapDirty = msg.dirty;
       syncSaveButtonState();
-      setSessionStatus(navigator.onLine
-        ? (msg.apelido ? `Editando: ${msg.apelido}` : 'Personagem carregada')
-        : 'Sem conexão — baixe sua cópia privada pelo menu Ficha.');
+      if (!navigator.onLine) {
+        setSaveBadge('Sem conexão', 'offline');
+        setSessionStatus('Sem conexão — baixe sua cópia privada.');
+      } else if (mapDirty) {
+        setSaveBadge('● Rascunho recuperado', 'dirty');
+        setSessionStatus('Salve na conta para consolidar esta versão.');
+      } else {
+        setSaveBadge('✓ Carregada', 'ok');
+        setSessionStatus(msg.apelido ? `Editando: ${msg.apelido}` : 'Personagem carregada');
+      }
     } else {
       setSessionStatus(msg.erro || 'Não foi possível abrir esta personagem.');
       forceCloseSheetForSessionChange(msg.erro || 'O arquivo selecionado não pôde ser carregado.', 'err');
@@ -221,8 +534,46 @@ window.addEventListener('message', async (ev) => {
 
   if (msg.tipo === 'online:alteracao') {
     mapDirty = Boolean(msg.dirty);
-    if (!busySave && !pendingSaveRequest && mapDirty) {
-      setSessionStatus(navigator.onLine ? 'Alterações não salvas' : 'Sem conexão — alterações não salvas (baixe sua cópia privada)');
+    if (msg.personagemId) currentCharId = msg.personagemId;
+    if (typeof msg.editSeq === 'number' && msg.editSeq > latestMapEditSeq) latestMapEditSeq = msg.editSeq;
+    if (!busySave && !pendingSaveRequest) {
+      if (mapDirty) {
+        setSaveBadge(navigator.onLine ? '● Alterações pendentes' : '⚠ Sem conexão', navigator.onLine ? 'dirty' : 'offline');
+        setSessionStatus(navigator.onLine
+          ? (autoDraftEnabled ? 'Rascunho automático ativo neste aparelho' : 'Lembre de salvar antes de sair')
+          : 'Sem conexão — alterações pendentes (baixe sua cópia privada)');
+      } else if (navigator.onLine) {
+        setSaveBadge('✓ Salvo', 'ok');
+      }
+    }
+    return;
+  }
+
+  if (msg.tipo === 'online:rascunho_snapshot') {
+    if (!autoDraftEnabled || !msg.pacote) return;
+    const mySeq = sessionSeq;
+    const myUid = getSessionUid();
+    const scopeKey = getScopeKey();
+    const snapEdId = String(msg.editorSessionId || currentEditorSessionId || '');
+    const snapEditSeq = typeof msg.editSeq === 'number' ? msg.editSeq : latestMapEditSeq;
+    const charId = String(msg.personagemId || (msg.contexto && msg.contexto.personagemId) || currentCharId || '');
+    if (!charId) return;
+    currentCharId = charId;
+    if (snapEdId && snapEdId === currentEditorSessionId && snapEditSeq > latestMapEditSeq) {
+      latestMapEditSeq = snapEditSeq;
+    }
+    const putRes = await putLocalDraft(scopeKey, charId, msg.pacote, {
+      editorSessionId: snapEdId,
+      editSeq: snapEditSeq,
+      revId: msg.revId || `${snapEdId}:${snapEditSeq}`,
+      baseDraftRevId: msg.baseDraftRevId || currentBaseDraftRevId,
+      sessionSeq: mySeq,
+      versaoBaseId: currentLoadedVersionId || '',
+      contexto: msg.contexto || {}
+    });
+    if (!isSessionCurrent(mySeq, myUid)) return;
+    if (putRes.stored && mapDirty && !busySave && !pendingSaveRequest) {
+      setSaveBadge(navigator.onLine ? '💾 Rascunho local guardado' : '⚠ Sem conexão (rascunho local)', navigator.onLine ? 'dirty' : 'offline');
     }
     return;
   }
@@ -237,6 +588,7 @@ window.addEventListener('message', async (ev) => {
     clearPendingSaveWait();
     busySave = false;
     activeSaveReqId = null;
+    setSaveBadge(navigator.onLine ? (mapDirty ? '● Alterações pendentes' : 'Pronta') : '⚠ Sem conexão', navigator.onLine ? (mapDirty ? 'dirty' : '') : 'offline');
     setSessionStatus(msg.motivo || 'Salvamento não iniciado');
     syncSaveButtonState();
     return;
@@ -246,7 +598,16 @@ window.addEventListener('message', async (ev) => {
     const reqId = typeof msg.reqId === 'string' ? msg.reqId : ('onl-' + Date.now());
     const mySeq = sessionSeq;
     const myUid = getSessionUid();
+    const scopeKey = getScopeKey();
     const sess = activeSession;
+    const saveStartedAt = Date.now();
+    const savedEditorSessionId = String(msg.editorSessionId || currentEditorSessionId || '');
+    const savedEditSeq = typeof msg.editSeq === 'number' ? msg.editSeq : latestMapEditSeq;
+    const savedRevId = String(msg.revId || `${savedEditorSessionId}:${savedEditSeq}`);
+    const savedBaseDraftRevId = typeof msg.baseDraftRevId === 'string' ? msg.baseDraftRevId : currentBaseDraftRevId;
+    if (savedEditorSessionId === currentEditorSessionId && savedEditSeq > latestMapEditSeq) {
+      latestMapEditSeq = savedEditSeq;
+    }
     clearPendingSaveWait();
 
     if (!sess || !sess.verified || !myUid) {
@@ -260,7 +621,8 @@ window.addEventListener('message', async (ev) => {
       return;
     }
     if (!navigator.onLine) {
-      setSessionStatus('Sem conexão — baixe sua cópia privada pelo menu Ficha.');
+      setSaveBadge('⚠ Sem conexão', 'offline');
+      setSessionStatus('Sem conexão — baixe sua cópia privada.');
       syncSaveButtonState();
       sendToMap({ tipo: 'online:resultado', reqId, ok: false, erro: 'Sem conexão com a internet. Suas alterações continuam na tela; baixe uma cópia privada.' });
       return;
@@ -269,7 +631,8 @@ window.addEventListener('message', async (ev) => {
     busySave = true;
     activeSaveReqId = reqId;
     syncSaveButtonState();
-    setSessionStatus('Salvando na conta…');
+    setSaveBadge('⏳ Salvando…', '');
+    setSessionStatus('Gravando na sua conta…');
 
     try {
       const ctx = { ...(msg.contexto || {}), versaoBaseId: currentLoadedVersionId || '' };
@@ -278,23 +641,105 @@ window.addEventListener('message', async (ev) => {
         SAVE_COMMIT_TIMEOUT_MS,
         'Tempo limite ao gravar na conta online. Suas alterações continuam na tela; tente novamente ou baixe uma cópia privada.'
       );
+      // Descartar conclusao se a conta mudou ou foi encerrada durante a gravacao
       if (!isSessionCurrent(mySeq, myUid)) return;
-      currentLoadedVersionId = res.versaoId || currentLoadedVersionId;
-      const statusTxt = res.rascunho ? 'Rascunho salvo na conta' : 'Personagem salva na conta';
-      const msgTxt = statusTxt;
-      setSessionStatus(statusTxt);
-      sendToMap({
-        tipo: 'online:resultado', reqId, ok: true,
-        mensagem: msgTxt,
-        status: statusTxt,
-        personagemId: res.personagemId, versaoId: res.versaoId, versaoNumero: res.versaoNumero
+
+      const savedCharId = String(res.personagemId || msg.personagemId || currentCharId || '');
+      const stillSameIframe = Boolean(frame && currentEditorSessionId && currentEditorSessionId === savedEditorSessionId);
+      if (stillSameIframe) {
+        currentCharId = savedCharId || currentCharId;
+        currentLoadedVersionId = res.versaoId || currentLoadedVersionId;
+      }
+      if (res.storageMode) currentStorageMode = res.storageMode;
+
+      // Controle de revisao atomico: exclui rascunho local APENAS se for desta revisao ou anterior (mesma transacao IDB)
+      const hasNewerInThisTabBeforeTx = Boolean(stillSameIframe && latestMapEditSeq > savedEditSeq);
+      if(recoveredKey && savedBaseDraftRevId && !hasNewerInThisTabBeforeTx) await deleteLocalDraftExplicit(scopeKey,savedCharId,recoveredKey,savedBaseDraftRevId);
+      const draftRes = await deleteLocalDraftIfNotNewer(scopeKey, savedCharId, {
+        editorSessionId: savedEditorSessionId,
+        editSeq: savedEditSeq,
+        revId: savedRevId,
+        baseDraftRevId: savedBaseDraftRevId,
+        reqId,
+        startedAt: saveStartedAt,
+        hasLocalNewerEdits: hasNewerInThisTabBeforeTx
       });
-      refreshLibrary().catch(() => {});
+      if (!isSessionCurrent(mySeq, myUid)) return;
+
+      const hasNewerInThisTabAfterTx = Boolean(frame && currentEditorSessionId && currentEditorSessionId === savedEditorSessionId && latestMapEditSeq > savedEditSeq);
+      const hasPosteriorChanges = hasNewerInThisTabBeforeTx || hasNewerInThisTabAfterTx || draftRes.preservedNewer;
+
+      if (hasPosteriorChanges) {
+        const posteriorMsg = 'Versão anterior salva. Existem alterações mais recentes neste aparelho.';
+        if (stillSameIframe) {
+          mapDirty = true;
+          currentBaseDraftRevId = '';
+          setSaveBadge('● Alterações pendentes', 'dirty');
+          setSessionStatus(posteriorMsg);
+          // Se houve edicao na mesma aba antes do debounce gravar no IDB, solicita flush imediato
+          if ((hasNewerInThisTabBeforeTx || hasNewerInThisTabAfterTx) && !draftRes.preservedNewer && autoDraftEnabled) {
+            sendToMap({ tipo: 'online:pedir_rascunho' });
+          }
+          sendToMap({
+            tipo: 'online:resultado',
+            reqId,
+            ok: true,
+            haAlteracoesPosteriores: true,
+            rascunhoPreservado: true,
+            savedEditSeq,
+            savedRevId,
+            mensagem: posteriorMsg,
+            status: posteriorMsg,
+            personagemId: savedCharId,
+            versaoId: res.versaoId,
+            versaoNumero: res.versaoNumero
+          });
+        }
+        refreshLibrary().catch(() => {});
+      } else {
+        const hasNum = typeof res.versaoNumero === 'number';
+        const statusTxt = res.houveConcorrencia && hasNum
+          ? `Versão ${res.versaoNumero} salva (edição paralela preservada no histórico)`
+          : (res.rascunho
+            ? (hasNum ? `Rascunho salvo (versão ${res.versaoNumero}) · EXP confirmada preservada` : 'Rascunho salvo na conta')
+            : (hasNum ? `Salvo na conta · versão ${res.versaoNumero}` : 'Personagem salva na conta'));
+        const msgTxt = res.houveConcorrencia && hasNum
+          ? `Nova versão ${res.versaoNumero} salva. Outra alteração recente de outro aparelho foi preservada no histórico.`
+          : (res.rascunho
+            ? (hasNum ? `Rascunho salvo na conta (versão ${res.versaoNumero}). Sua última distribuição confirmada de EXP foi preservada.` : 'Rascunho salvo na conta.')
+            : (hasNum ? `Personagem salva na sua conta (versão ${res.versaoNumero}).` : 'Personagem salva na conta.'));
+
+        if (stillSameIframe) {
+          mapDirty = false;
+          currentBaseDraftRevId = '';
+          setSaveBadge(res.rascunho ? '✓ Rascunho na conta' : '✓ Salvo na conta', 'ok');
+          setSessionStatus(statusTxt);
+          sendToMap({
+            tipo: 'online:resultado',
+            reqId,
+            ok: true,
+            haAlteracoesPosteriores: false,
+            rascunhoPreservado: false,
+            savedEditSeq,
+            savedRevId,
+            mensagem: msgTxt,
+            status: statusTxt,
+            personagemId: savedCharId,
+            versaoId: res.versaoId,
+            versaoNumero: res.versaoNumero
+          });
+        }
+        refreshLibrary().catch(() => {});
+      }
     } catch (err) {
       if (!isSessionCurrent(mySeq, myUid) || isSessionChangedError(err)) return;
       const errMsg = (err && err.message) || 'Gravação não confirmada. Baixe uma cópia privada pelo menu Ficha.';
-      setSessionStatus('Gravação não confirmada');
-      sendToMap({ tipo: 'online:resultado', reqId, ok: false, erro: errMsg });
+      const stillSameIframe = Boolean(frame && currentEditorSessionId && currentEditorSessionId === savedEditorSessionId);
+      if (stillSameIframe) {
+        setSaveBadge('⚠ Não confirmado', 'offline');
+        setSessionStatus('Gravação não confirmada');
+        sendToMap({ tipo: 'online:resultado', reqId, ok: false, erro: errMsg });
+      }
     } finally {
       if (isSessionCurrent(mySeq, myUid)) {
         busySave = false;
@@ -306,11 +751,11 @@ window.addEventListener('message', async (ev) => {
   }
 });
 
-// Ponto 4: atualiza tambem o indicador da barra da ficha (setSessionStatus) ao perder e restabelecer conexao
 window.addEventListener('offline', () => {
   if (pendingSaveRequest) clearPendingSaveWait();
   if (frame) {
-    setSessionStatus('Sem conexão — baixe sua cópia privada pelo menu Ficha.');
+    setSaveBadge('⚠ Sem conexão', 'offline');
+    setSessionStatus('Sem conexão — baixe sua cópia privada.');
   }
   showBanner('Você está sem conexão com a internet. Baixe uma cópia privada antes de sair para não perder seu trabalho.', 'err');
   $('connPill').textContent = 'Sem conexão';
@@ -323,6 +768,7 @@ window.addEventListener('online', () => {
   $('connPill').textContent = 'Conectado';
   $('connPill').className = 'pill ok';
   if (frame && !busySave && !pendingSaveRequest) {
+    setSaveBadge(mapDirty ? '● Alterações pendentes' : '✓ Conectado', mapDirty ? 'dirty' : 'ok');
     setSessionStatus(mapDirty
       ? 'Conexão restabelecida · alterações prontas para salvar'
       : 'Conexão restabelecida · pronta para edição');
@@ -336,7 +782,84 @@ function makeInitials(name) {
   return ((parts[0]?.[0] || '') + (parts[1]?.[0] || '') || 'P').toUpperCase();
 }
 
+function renderDraftsPanel() {
+  const sec = $('draftsSection');
+  const wrap = $('draftRows');
+  wrap.replaceChildren();
+  sec.hidden = !cachedDrafts.length;
+  for (const dr of cachedDrafts) {
+    const row = document.createElement('div');
+    row.className = 'draft-row';
+    const info = document.createElement('div');
+    info.className = 'draft-info';
+    const st = document.createElement('strong');
+    st.textContent = `${dr.apelido}` + (dr.rascunhoExcedente ? ' (Rascunho de EXP)' : '');
+    const sm = document.createElement('small');
+    sm.textContent = `Rascunho local guardado em ${fmtDate(dr.salvoEm)} · ainda não consolidado na conta`;
+    info.append(st, sm);
+
+    const btns = document.createElement('div');
+    btns.className = 'ver-btns';
+
+    const contBtn = document.createElement('button');
+    contBtn.type = 'button';
+    contBtn.className = 'btn-sm primary';
+    contBtn.textContent = '🪶 Recuperar e continuar';
+    contBtn.onclick = () => {
+      openSheet(dr.pacote, { draftKey:dr.key,
+        recordId: dr.personagemId,
+        versaoBaseId: dr.versaoBaseId || '',
+        baseDraftRevId: dr.revId || '',
+        iniciarComoPendente: true,
+        modoAventura: false
+      });
+    };
+
+    const dlBtn = document.createElement('button');
+    dlBtn.type = 'button';
+    dlBtn.className = 'btn-sm btn-ghost';
+    dlBtn.textContent = '💾 Baixar cópia';
+    dlBtn.onclick = () => downloadPrivateFile(dr.pacote, dr.apelido);
+
+    const discBtn = document.createElement('button');
+    discBtn.type = 'button';
+    discBtn.className = 'btn-sm btn-ghost';
+    discBtn.textContent = 'Descartar rascunho';
+    discBtn.onclick = async () => {
+      if (!confirm(`Descartar o rascunho local de "${dr.apelido}"? As versões já salvas na conta continuam intactas.`)) return;
+      await deleteLocalDraftExplicit(dr.scopeKey, dr.personagemId,dr.key,dr.revId);
+      await refreshDraftsAndHome();
+    };
+
+    btns.append(contBtn, dlBtn, discBtn);
+    row.append(info, btns);
+    wrap.append(row);
+  }
+}
+
+async function refreshDraftsAndHome() {
+  const mySeq = sessionSeq;
+  const myUid = getSessionUid();
+  const scopeKey = getScopeKey();
+  const list = await listLocalDraftsForScope(scopeKey);
+  if (!isSessionCurrent(mySeq, myUid)) return;
+  cachedDrafts = list;
+  renderDraftsPanel();
+  if (activeSession && activeSession.verified) renderCards();
+}
+
 function renderCards() {
+  const isV1Fallback = currentStorageMode === 'v1' && cachedChars.length === 0;
+  $('libControls').hidden = isV1Fallback;
+  const modePill = $('storageModePill');
+  if (isV1Fallback) {
+    modePill.hidden = false;
+    modePill.textContent = 'Modo compatível (versões)';
+  } else {
+    modePill.hidden = true;
+  }
+
+  const draftByChar = new Map(cachedDrafts.map(d => [d.personagemId, d]));
   const query = ($('searchInput').value || '').trim().toLowerCase();
   const ativas = cachedChars.filter(c => !c.arquivada);
   const arquivadas = cachedChars.filter(c => c.arquivada);
@@ -345,7 +868,7 @@ function renderCards() {
 
   const source = activeTab === 'arquivadas' ? arquivadas : ativas;
   const filtered = query
-    ? source.filter(c => `${c.nome} ${c.especie} ${c.povo} ${c.papelSocial}`.toLowerCase().includes(query))
+    ? source.filter(c => `${c.nome} ${c.especie} ${c.povo} ${c.familia} ${c.papelSocial} ${c.campanhaNome}`.toLowerCase().includes(query))
     : source;
 
   const grid = $('cards');
@@ -353,8 +876,9 @@ function renderCards() {
   $('emptyCards').hidden = filtered.length > 0 || cachedLegacy.length > 0;
 
   for (const c of filtered) {
+    const localDraft = draftByChar.get(c.personagemId);
     const card = document.createElement('article');
-    card.className = 'char-card' + (c.arquivada ? ' archived' : '');
+    card.className = 'char-card' + (c.arquivada ? ' archived' : '') + (localDraft ? ' has-draft' : '');
     const top = document.createElement('div');
     top.className = 'char-top';
 
@@ -390,8 +914,10 @@ function renderCards() {
     };
     if (c.narrativo) addPill('Modo Narrativo');
     else if (typeof c.nivel === 'number') addPill(`Nível ${c.nivel}`);
+    if (c.campanhaNome || c.campanhaId) addPill(`⚑ ${c.campanhaNome || c.campanhaId}`, 'camp');
     addPill(`${c.totalVersoes} ${c.totalVersoes === 1 ? 'versão' : 'versões'}`);
-    if (c.arquivada) addPill('Arquivada', 'muted');
+    if (localDraft) addPill('● Alterações pendentes neste aparelho', 'warn');
+    else if (c.arquivada) addPill('Arquivada', 'muted');
     else if (c.temRascunhoExcedente) addPill('Rascunho (EXP em revisão)', 'warn');
     else addPill('Salva na conta', 'ok');
 
@@ -464,6 +990,14 @@ function renderCards() {
   const legRows = $('legacyRows');
   legRows.replaceChildren();
   legWrap.hidden = cachedLegacy.length === 0;
+  if (isV1Fallback) {
+    legWrap.open = true;
+    $('legacySummary').textContent = 'Versões salvas na conta';
+    $('legacyHint').textContent = 'Toque numa versão para continuar. Aqui aparecem até 100 versões recentes. Guarde também uma cópia privada.';
+  } else {
+    $('legacySummary').textContent = 'Versões anteriores (formato inicial)';
+    $('legacyHint').textContent = 'Registros salvos no formato anterior (até 100 mais recentes). Ao abrir e salvar novamente, a personagem passa a aparecer nos cartões acima.';
+  }
   for (const leg of cachedLegacy) {
     const b = document.createElement('button');
     b.type = 'button';
@@ -554,7 +1088,7 @@ async function openHistoryModal(charItem) {
       const info = document.createElement('div');
       info.className = 'ver-info';
       const st = document.createElement('strong');
-      st.textContent = `Versão ${v.numero} · ${v.nome}` + (v.rascunho ? ' (Rascunho)' : '');
+      st.textContent = `${v.nome} · ${v.versaoId.slice(-6)}` + (v.rascunho ? ' (Rascunho)' : '');
       const sm = document.createElement('small');
       sm.textContent = `${fmtDate(v.data)} · ${fmtBytes(v.bytesTotal)}` + (v.midiasQtd ? ` · ${v.midiasQtd} imagem(ns) vinculada(s)` : '');
       info.append(st, sm);
@@ -602,7 +1136,19 @@ async function openHistoryModal(charItem) {
         }
         finally { if (isSessionCurrent(opSeq, opUid)) dlB.disabled = false; }
       };
-      btns.append(openB, dlB);
+      const del=document.createElement('button');
+      del.type='button';del.className='btn-sm btn-ghost';del.style.color='#942e26';del.textContent='Excluir versão';
+      del.onclick=async()=>{
+        if(!isSessionCurrent(mySeq,myUid))return;
+        if(!confirm('Excluir definitivamente '+v.nome+' de '+fmtDate(v.data)+'? '+(charItem.totalVersoes===1?'Esta é a última versão. O cartão também será removido. ':'As demais versões serão mantidas. ')+'Imagens armazenadas separadamente e cópias locais permanecem.'))return;
+        del.disabled=true;
+        try{
+          await sess.removeRevision(charItem,v,versions.find(x=>x.versaoId!==v.versaoId));
+          if(!isSessionCurrent(mySeq,myUid))return;
+          dlg.close();showBanner('Versão excluída.', 'ok');await refreshLibrary();
+        }catch{if(isSessionCurrent(mySeq,myUid)){del.disabled=false;alert('Exclusão não confirmada. Atualize sua biblioteca.');}}
+      };
+      btns.append(openB, dlB,del);
       row.append(info, btns);
       listWrap.append(row);
     }
@@ -619,17 +1165,41 @@ async function refreshLibrary() {
   if (!sess || !sess.verified || !myUid) return;
   const myRefresh = ++libraryRefreshSeq;
   try {
-    const res = await sess.listCharacters();
-    // Descarta resposta obsoleta se houve troca de conta, logout ou consulta mais recente
+    const [res, drafts] = await Promise.all([
+      sess.listCharacters(),
+      listLocalDraftsForScope(getScopeKey(sess))
+    ]);
     if (!isSessionCurrent(mySeq, myUid) || myRefresh !== libraryRefreshSeq) return;
+    currentStorageMode = res.storageMode || 'v2';
     cachedChars = res.characters;
     cachedLegacy = res.legacy;
+    cachedDrafts = drafts;
+    renderDraftsPanel();
     renderCards();
   } catch (err) {
     if (!isSessionCurrent(mySeq, myUid) || myRefresh !== libraryRefreshSeq || isSessionChangedError(err)) return;
     showBanner((err && err.message) || 'Não foi possível atualizar sua biblioteca de personagens.', 'err');
   }
 }
+
+$('autoDraftToggle').checked = autoDraftEnabled;
+$('autoDraftToggle').onchange = (ev) => {
+  writeAutoDraftPref(ev.target.checked);
+  pushOnlineStateToMap();
+  showBanner(autoDraftEnabled
+    ? 'Rascunho automático ativado neste aparelho (proteção contra fechamento acidental).'
+    : 'Rascunho automático pausado. Lembre de salvar na conta ou baixar cópia privada antes de sair.', 'ok');
+};
+$('clearDraftsBtn').onclick = async () => {
+  if (!confirm('Ativar modo computador compartilhado? Isso desativa o rascunho automático e apaga os rascunhos temporários guardados neste navegador (suas versões salvas na conta permanecem intactas).')) return;
+  writeAutoDraftPref(false);
+  await clearAllLocalDrafts(null);
+  cachedDrafts = [];
+  renderDraftsPanel();
+  if (activeSession && activeSession.verified) renderCards();
+  pushOnlineStateToMap();
+  showBanner('Rascunhos locais removidos e gravação automática neste aparelho desativada.', 'ok');
+};
 
 $('nova').onclick = () => openSheet(null);
 $('abrir').onclick = () => $('file').click();
@@ -645,10 +1215,15 @@ $('file').onchange = async (ev) => {
   } catch (err) { showBanner((err && err.message) || 'Não foi possível abrir o arquivo selecionado.', 'err'); }
 };
 $('back').onclick = () => closeSheet(false);
+$('quickBackup').onclick = () => {
+  if (!frame || !mapReady) return;
+  sendToMap({ tipo: 'online:baixar_privado' });
+};
 $('save').onclick = () => {
   if (!activeSession || !activeSession.verified || !mapReady || busySave || pendingSaveRequest) return;
   if (!navigator.onLine) {
-    setSessionStatus('Sem conexão — baixe sua cópia privada pelo menu Ficha.');
+    setSaveBadge('⚠ Sem conexão', 'offline');
+    setSessionStatus('Sem conexão — baixe sua cópia privada.');
     showBanner('Sem conexão com a internet. Baixe uma cópia privada para não perder seu trabalho.', 'err');
     syncSaveButtonState();
     return;
@@ -656,10 +1231,12 @@ $('save').onclick = () => {
   const reqId = 'top-' + Date.now().toString(36);
   pendingSaveRequest = reqId;
   syncSaveButtonState();
+  setSaveBadge('⏳ Preparando…', '');
   setSessionStatus('Preparando salvamento…');
   pendingSaveTimer = setTimeout(() => {
     if (pendingSaveRequest === reqId) {
       clearPendingSaveWait();
+      setSaveBadge('⚠ Tente novamente', 'offline');
       setSessionStatus('A ficha não respondeu a tempo. Tente novamente ou baixe uma cópia privada.');
       syncSaveButtonState();
     }
@@ -671,9 +1248,11 @@ $('tabArquivadas').onclick = () => { activeTab = 'arquivadas'; $('tabAtivas').se
 $('searchInput').oninput = () => renderCards();
 $('refreshBtn').onclick = () => refreshLibrary();
 
+refreshDraftsAndHome();
+
 import('./config.js').then(async ({ config }) => {
   if (!config) return;
-  const { connect } = await import('./cloud.js?delete1');
+  const { connect } = await import('./cloud.js?v=034r2b');
   await connect(config, {
     onInitAuthUI: ({ isFinishingLink, googleEnabled, sendEmailLink, signInGoogle, signOut }) => {
       const form = $('login').querySelector('form');
@@ -693,12 +1272,26 @@ import('./config.js').then(async ({ config }) => {
       };
       $('google').onclick = async () => { try { await signInGoogle(); } catch { showBanner('Acesso com conta Google não concluído.', 'err'); } };
       $('exit').onclick = async () => {
-        if (frame && mapDirty) {
-          const ok = confirm('Você tem alterações ainda não salvas na ficha aberta. Se sair da conta agora, elas serão descartadas. Cancele para baixar uma cópia privada antes, ou confirme para sair.');
-          if (!ok) return;
+        const leavingScope = getScopeKey();
+        const unconsolidatedDrafts = await listLocalDraftsForScope(leavingScope);
+        const hasOpenDirty = Boolean(frame && mapDirty);
+        const hasPendingSave = Boolean(busySave || pendingSaveRequest);
+
+        if (hasPendingSave || hasOpenDirty || unconsolidatedDrafts.length > 0) {
+          const alertas = [];
+          if (hasPendingSave) alertas.push('existe um salvamento na conta em andamento');
+          if (hasOpenDirty) alertas.push('a ficha aberta tem alterações não salvas');
+          if (unconsolidatedDrafts.length > 0) {
+            const nomes = unconsolidatedDrafts.slice(0, 3).map(d => d.apelido).join(', ');
+            const extra = unconsolidatedDrafts.length > 3 ? ` e +${unconsolidatedDrafts.length - 3}` : '';
+            alertas.push(`há ${unconsolidatedDrafts.length} rascunho(s) local(is) ainda não consolidado(s) na conta (${nomes}${extra})`);
+          }
+          const aviso = `Atenção antes de sair da conta: ${alertas.join('; ')}.\n\nAo sair agora, os rascunhos temporários desta conta serão removidos deste aparelho para proteger sua privacidade. Cancele para salvar na conta ou baixar cópia privada antes, ou confirme para sair.`;
+          if (!confirm(aviso)) return;
         }
         sessionSeq += 1;
         libraryRefreshSeq += 1;
+        await clearAllLocalDrafts(leavingScope);
         forceCloseSheetForSessionChange('Encerrando sessão…', '');
         await signOut();
       };
@@ -709,27 +1302,31 @@ import('./config.js').then(async ({ config }) => {
       const prevUid = lastAuthenticatedUid;
       const newUid = getSessionUid(sess);
       const hadOpenFrame = Boolean(frame);
-      const hadUnsavedEdits = Boolean(frame && mapDirty);
+      const hadUnsavedEdits = Boolean(frame && (mapDirty || busySave || pendingSaveRequest));
 
       activeSession = sess;
       cachedChars = [];
       cachedLegacy = [];
+      cachedDrafts = [];
       $('cards').replaceChildren();
       $('legacyRows').replaceChildren();
+      renderDraftsPanel();
       closeHistoryModalIfOpen();
 
+      // Em expiracao involuntaria ou troca de conta, NUNCA apaga os rascunhos locais de prevUid no IndexedDB:
+      // eles seguem isolados sob `uid:<prevUid>::...` (invisiveis a outra conta) e recuperaveis ao voltar.
       if (prevUid && prevUid !== newUid && hadOpenFrame) {
         if (!newUid) {
           forceCloseSheetForSessionChange(
             hadUnsavedEdits
-              ? 'Sua sessão foi encerrada enquanto havia alterações não salvas. A ficha foi fechada por segurança para não expor dados da conta anterior. Entre novamente para recuperar a última versão salva.'
+              ? 'Sua sessão foi encerrada enquanto havia alterações pendentes. A ficha foi fechada por segurança; entre novamente na mesma conta para recuperar seu rascunho local ou a última versão salva.'
               : 'Sua sessão foi encerrada. A ficha foi fechada por segurança.',
             hadUnsavedEdits ? 'err' : 'ok'
           );
         } else {
           forceCloseSheetForSessionChange(
             hadUnsavedEdits
-              ? 'A conta conectada foi alterada enquanto havia alterações não salvas. A ficha anterior foi fechada por segurança.'
+              ? 'A conta conectada foi alterada enquanto havia alterações pendentes. A ficha da conta anterior foi fechada por segurança (eventuais rascunhos locais permanecem isolados na conta original).'
               : 'A conta conectada foi alterada. A ficha da conta anterior foi fechada por segurança.',
             hadUnsavedEdits ? 'err' : 'ok'
           );
@@ -744,7 +1341,7 @@ import('./config.js').then(async ({ config }) => {
       syncSaveButtonState();
       pushOnlineStateToMap();
 
-      if (!sess) return;
+      if (!sess) { refreshDraftsAndHome(); return; }
       if (!sess.verified) { showBanner('Confirme seu e-mail para acessar suas personagens salvas.'); return; }
       refreshLibrary();
     }

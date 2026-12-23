@@ -28,7 +28,7 @@
   --radius:14px;
 }
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
-main{max-width:960px;margin:0 auto;padding:max(20px,env(safe-area-inset-top)) 16px max(36px,env(safe-area-inset-bottom))}
+main{max-width:980px;margin:0 auto;padding:max(20px,env(safe-area-inset-top)) 16px max(36px,env(safe-area-inset-bottom))}
 a{color:inherit}
 h1,h2,h3{font-family:Georgia,'Times New Roman',serif;font-weight:400;margin:0 0 10px;line-height:1.18}
 h1{font-size:clamp(30px,6.5vw,52px);margin:14px 0 8px}
@@ -59,6 +59,23 @@ button:disabled{opacity:.55;cursor:wait}
 .status-banner.ok{background:var(--ok-bg);color:var(--ok);border-color:#98cfb8}
 .status-banner.err{background:var(--danger-bg);color:var(--danger);border-color:#df8a84}
 .hint{font-size:13.5px;color:var(--ink-soft)}
+.device-bar{
+  margin-top:12px;padding:11px 13px;border-radius:11px;
+  background:var(--paper-alt);border:1px solid var(--line);
+  display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;font-size:13.5px;
+}
+.device-toggle{display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-weight:600}
+.device-toggle input{width:18px;height:18px;min-height:0;padding:0;margin:0;flex:none}
+.drafts-panel{
+  background:var(--warn-bg);border:1.5px solid #d8b36a;border-left:5px solid var(--warn);
+}
+.draft-row{
+  background:#fffefb;border:1px solid #d8b36a;border-radius:10px;padding:11px 13px;
+  margin-top:8px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;
+}
+.draft-info{min-width:0}
+.draft-info strong{display:block;font-size:15px}
+.draft-info small{display:block;font-size:12.5px;color:var(--ink-soft)}
 .login-form{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:10px 0}
 .login-form input{flex:1 1 240px;background:#fff;font-size:16px}
 .lib-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px}
@@ -74,6 +91,7 @@ button:disabled{opacity:.55;cursor:wait}
   border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px;
 }
 .char-card.archived{border-top-color:#8a8577;opacity:.92}
+.char-card.has-draft{border-top-color:var(--warn)}
 .char-top{display:grid;grid-template-columns:68px minmax(0,1fr);gap:12px;align-items:start}
 .char-portrait{
   width:68px;height:68px;border-radius:10px;object-fit:cover;
@@ -92,12 +110,15 @@ button:disabled{opacity:.55;cursor:wait}
 .pill.ok{background:var(--ok-bg);border-color:#98cfb8;color:var(--ok)}
 .pill.warn{background:var(--warn-bg);border-color:#d8b36a;color:var(--warn)}
 .pill.muted{background:#ebe7dc;color:#5a564c}
+.pill.camp{background:#e7eff4;border-color:#9bbac8;color:#174254}
 .char-date{font-size:12px;color:var(--ink-soft)}
 .char-actions{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:auto}
 .char-actions .full{grid-column:1/-1}
 .empty-box{padding:20px;text-align:center;background:var(--paper-alt);border:1px dashed var(--line);border-radius:10px;color:var(--ink-soft)}
 .legacy-box{margin-top:18px;padding-top:12px;border-top:1px dashed var(--line)}
 .legacy-box summary{cursor:pointer;font-weight:600;font-size:14px;color:var(--ink-soft)}
+.priv-note{font-size:13px;color:var(--ink-soft);border-top:1px dashed var(--line);padding-top:10px;margin-top:12px}
+
 #session:not([hidden]){display:flex;flex-direction:column;height:100vh;height:100dvh;overflow:hidden}
 .session-bar{
   background:#163d37;color:#fff;padding:max(6px,env(safe-area-inset-top)) 12px 6px;
@@ -105,8 +126,16 @@ button:disabled{opacity:.55;cursor:wait}
 }
 .session-left,.session-right{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
 .session-bar button{min-height:36px;padding:6px 11px;font-size:13.5px}
-.session-status{font-size:13px;color:#f5ebd2;overflow-wrap:anywhere}
+.save-badge{
+  display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;
+  font-size:12.5px;font-weight:700;background:#234f48;color:#f5ebd2;border:1px solid #3c7369;
+}
+.save-badge.ok{background:#1b5c43;color:#e7faf2;border-color:#4ba885}
+.save-badge.dirty{background:#6e4710;color:#fff3d4;border-color:#d8a84e}
+.save-badge.offline{background:#6f1f1a;color:#ffe6e4;border-color:#df8a84}
+.session-status{font-size:12.5px;color:#e8dfc8;overflow-wrap:anywhere}
 iframe#mapFrame{border:0;width:100%;flex:1;min-height:0;background:#fffaf0}
+
 dialog{
   border:1.5px solid var(--line);border-radius:14px;padding:20px;max-width:600px;width:min(94vw,600px);
   max-height:86dvh;overflow:auto;background:var(--paper);color:var(--ink);
@@ -121,6 +150,7 @@ dialog::backdrop{background:rgba(13,34,46,.65)}
 .ver-info strong{display:block;font-size:14.5px}
 .ver-info small{display:block;font-size:12.5px;color:var(--ink-soft)}
 .ver-btns{display:flex;gap:6px;flex-wrap:wrap}
+
 @media(max-width:480px){
   main{padding:14px 10px 28px}
   section{padding:15px}
@@ -136,26 +166,41 @@ dialog::backdrop{background:rgba(13,34,46,.65)}
 <main id="home">
   <div class="top-nav">
     <a href="../">✧ REDONDETA</a>
-    <span class="badge-tag">MAP 15 v0.3.3-r3 • Jornadas Integradas</span>
+    <span class="badge-tag">MAP 15 v0.3.4-r2 • Biblioteca de Personagens</span>
   </div>
 
   <h1>Minhas Jornadas</h1>
 
+  <section id="draftsSection" class="drafts-panel" hidden>
+    <h2 style="font-size:21px;margin-bottom:4px">🛡️ Rascunhos locais recuperáveis</h2>
+    <p class="hint" style="margin:0 0 8px;color:#5a3b08">Estas alterações ficaram guardadas neste aparelho antes de serem salvas na conta. Continue de onde parou ou baixe uma cópia privada.</p>
+    <div id="draftRows"></div>
+  </section>
+
   <section>
-    <h2>Criar ou continuar uma personagem</h2>
-    <p>Comece uma ficha em branco, abra uma personagem trazida da Triagem ou recupere suas aventuras guardadas na conta.</p>
+    <h2>Começar ou continuar sua jornada</h2>
+    <p>Crie uma personagem diretamente na ficha, inicie pela Triagem ou abra uma cópia privada guardada no seu aparelho.</p>
     <div class="actions-row">
-      <button class="primary" id="nova">🪶 Criar personagem</button>
-      <button id="abrir">📂 Abrir ficha do aparelho</button>
-      <a class="btn btn-ghost" href="mapa.html?r3" download="MAP_15_Matriz_v033_r3.html">📄 Baixar matriz offline</a>
+      <button class="primary" id="nova" type="button">🪶 Criar personagem</button>
+      <a class="btn" id="triagemLink" href="https://script.google.com/macros/s/AKfycbzYtbo6ilhUrM8W7Xmzl-Y6MjLy0e2qKe9nLGZXBUdfSq-yhev_Ix53njVDML6yEJpR/exec" target="_blank" rel="noopener noreferrer">🧭 Iniciar pela Triagem</a>
+      <button id="abrir" type="button">📂 Abrir ficha do aparelho</button>
+      <a class="btn btn-ghost" href="mapa.html?v=034r2b" download="MAP_15_Matriz_v034_r2.html">📄 Baixar matriz offline</a>
       <input hidden id="file" type="file" accept=".json,application/json,text/plain">
     </div>
-    <p class="hint" id="offlineHint">Sem conta conectada, use <strong>☰ Ficha → Baixar cópia privada</strong> antes de fechar para guardar seu progresso.</p>
+    <p class="hint" id="offlineHint">Você pode usar a MAP sem conta. Nesse caso, clique em <strong>💾 Cópia privada</strong> antes de sair para guardar sua personagem.</p>
+
+    <div class="device-bar">
+      <label class="device-toggle">
+        <input type="checkbox" id="autoDraftToggle">
+        <span>Guardar rascunhos automáticos neste aparelho (proteção contra fechamento acidental)</span>
+      </label>
+      <button type="button" class="btn-sm btn-ghost" id="clearDraftsBtn">🧹 Modo computador compartilhado (limpar rascunhos)</button>
+    </div>
   </section>
 
   <section id="login" hidden>
-    <h2>Entrar para salvar na sua conta</h2>
-    <p>Use qualquer endereço de e-mail. Você receberá um link de entrada; abra-o neste mesmo navegador para continuar sua personagem no computador ou no celular.</p>
+    <h2>Entrar na sua conta</h2>
+    <p>Use qualquer e-mail pessoal ou institucional para guardar suas personagens e continuar em outro aparelho. Abra o link recebido neste mesmo navegador.</p>
     <form class="login-form">
       <input aria-label="Seu endereço de e-mail" type="email" required autocomplete="email" placeholder="seu@email.com">
       <button class="primary" type="submit">Receber link de acesso</button>
@@ -163,6 +208,7 @@ dialog::backdrop{background:rgba(13,34,46,.65)}
     <div class="actions-row">
       <button id="google" type="button" hidden>Entrar com Google</button>
     </div>
+    <p class="hint">Dica: caso o e-mail demore alguns segundos, confira também a pasta de spam.</p>
   </section>
 
   <section id="library" hidden>
@@ -172,6 +218,7 @@ dialog::backdrop{background:rgba(13,34,46,.65)}
         <div class="lib-user">
           <span id="who"></span>
           <span class="pill ok" id="connPill">Conectado</span>
+          <span class="pill muted" id="storageModePill" hidden></span>
         </div>
       </div>
       <div class="actions-row" style="margin:0">
@@ -180,7 +227,7 @@ dialog::backdrop{background:rgba(13,34,46,.65)}
       </div>
     </div>
 
-    <div class="lib-controls" style="display:none">
+    <div class="lib-controls" id="libControls">
       <div class="tab-pills" role="group" aria-label="Filtrar personagens">
         <button class="tab-pill" id="tabAtivas" type="button" aria-pressed="true">Ativas (<span id="cntAtivas">0</span>)</button>
         <button class="tab-pill" id="tabArquivadas" type="button" aria-pressed="false">Arquivadas (<span id="cntArquivadas">0</span>)</button>
@@ -189,13 +236,15 @@ dialog::backdrop{background:rgba(13,34,46,.65)}
     </div>
 
     <div id="cards" class="cards-grid"></div>
-    <div id="emptyCards" class="empty-box" hidden>Nenhuma versão salva ainda. Crie uma nova ou abra uma ficha da Triagem para salvar aqui.</div>
+    <div id="emptyCards" class="empty-box" hidden>Nenhuma personagem nesta aba ainda. Crie uma nova ou abra uma ficha da Triagem para salvar aqui.</div>
 
     <details open id="legacyWrap" class="legacy-box" hidden>
-      <summary>Versões salvas na conta</summary>
-      <p class="hint">Toque numa versão para continuar. Aqui aparecem as 100 mais recentes. Guarde também uma cópia privada.</p>
+      <summary id="legacySummary">Versões anteriores (formato inicial)</summary>
+      <p class="hint" id="legacyHint">Registros salvos no formato anterior (até 100 mais recentes). Ao abrir e salvar novamente, a personagem passa a aparecer como cartão na biblioteca acima.</p>
       <div id="legacyRows"></div>
     </details>
+
+    <p class="priv-note">🔒 <strong>Ambiente particular:</strong> suas personagens em Minhas Jornadas são privadas e nunca são publicadas automaticamente no Acervo Vivo.</p>
   </section>
 </main>
 
@@ -204,8 +253,10 @@ dialog::backdrop{background:rgba(13,34,46,.65)}
     <div class="session-left">
       <button id="back" type="button">‹ Minhas personagens</button>
       <button hidden id="save" class="primary" type="button">☁️ Salvar na minha conta</button>
+      <button id="quickBackup" type="button" title="Baixar cópia privada completa no seu aparelho">💾 Cópia privada</button>
     </div>
     <div class="session-right">
+      <span id="saveStateBadge" class="save-badge">Pronta</span>
       <span id="result" class="session-status" role="status" aria-live="polite"></span>
     </div>
   </header>
@@ -213,6 +264,6 @@ dialog::backdrop{background:rgba(13,34,46,.65)}
 
 <dialog id="historyModal" aria-label="Histórico de versões"></dialog>
 
-<script type="module" src="app.js?delete1"></script>
+<script type="module" src="app.js?v=034r2b"></script>
 </body>
 </html>

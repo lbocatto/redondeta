@@ -3,7 +3,8 @@ import * as A from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
 import * as D from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 
 const CHUNK_SIZE = 180000;
-const MAX_VERSION_PARTS = 20;
+const MAX_VERSION_PARTS_V2 = 20;
+const MAX_VERSION_PARTS_V1 = 12;
 const MAX_MEDIA_PARTS = 6;
 const MAX_UNIQUE_MEDIAS = 40;
 const MEDIA_MIN_CHARS = 4096;
@@ -18,6 +19,12 @@ function createSessionChangedError() {
 
 function isSessionChangedError(err) {
   return Boolean(err && err.code === 'SESSION_CHANGED');
+}
+
+function isPermissionDeniedError(err) {
+  const code = String((err && err.code) || '').toLowerCase();
+  const msg = String((err && err.message) || '').toLowerCase();
+  return code === 'permission-denied' || code.endsWith('/permission-denied') || msg.includes('missing or insufficient permissions');
 }
 
 function safeId(raw, prefix = 'per') {
@@ -181,7 +188,6 @@ export async function connect(config, callbacks) {
     }
   });
 
-  // Identificador incremental de sessao no modulo cloud: invalida imediatamente qualquer operacao pendente em troca/logout
   let cloudSessionSeq = 0;
   let activeUid = null;
   let knownMediaHashes = new Set();
@@ -207,6 +213,10 @@ export async function connect(config, callbacks) {
     const mediasCol = D.collection(db, 'jornadas', uid, 'midias');
     const legacyCol = D.collection(db, 'jornadas', uid, 'versoes');
 
+    // Modo dual automatico: usa v2 (biblioteca visual + deduplicacao) quando as regras v2 estao ativas,
+    // ou cai graciosamente para v1 (compatibilidade com e4a2064) se v2 ainda retornar permission-denied ou config.storageMode==='v1'.
+    let detectedStorageMode = config.storageMode === 'v1' ? 'v1' : 'v2';
+
     function assertSameUser() {
       if (
         cloudSessionSeq !== myCloudSeq ||
@@ -219,14 +229,216 @@ export async function connect(config, callbacks) {
       }
     }
 
-
-    // Compatibilidade com as regras atuais de jornadas/{uid}/versoes.
-    async function listCharacters(){
+    async function ensureMediaUploaded(mediaEntry) {
       assertSameUser();
-      const snap=await D.getDocsFromServer(D.query(legacyCol,D.orderBy('data','desc'),D.limit(100)));
+      if (knownMediaHashes.has(mediaEntry.hash)) return false;
+      const mRef = D.doc(mediasCol, mediaEntry.hash);
+      const existing = await D.getDocFromServer(mRef);
       assertSameUser();
-      return {characters:[],legacy:snap.docs.map(d=>({id:d.id,nome:d.data().nome,data:d.data().data.toDate()}))};
+      if (existing.exists()) {
+        knownMediaHashes.add(mediaEntry.hash);
+        mediaDataCache.set(mediaEntry.hash, mediaEntry.dataUrl);
+        return false;
+      }
+      const chunks = splitUtf16Safe(mediaEntry.dataUrl, CHUNK_SIZE);
+      if (chunks.length > MAX_MEDIA_PARTS) {
+        throw new Error(`Uma imagem excede o limite de armazenamento (${formatBytesBR(mediaEntry.bytes)}). Troque por uma imagem menor ou baixe a cópia privada.`);
+      }
+      const batch = D.writeBatch(db);
+      batch.set(mRef, {
+        mime: mediaEntry.mime.slice(0, 40),
+        bytes: mediaEntry.bytes,
+        partes: chunks.length,
+        criadoEm: D.serverTimestamp()
+      });
+      chunks.forEach((texto, idx) => {
+        batch.set(D.doc(mRef, 'partes', String(idx)), { texto });
+      });
+      try {
+        await batch.commit();
+        assertSameUser();
+      } catch (err) {
+        if (isSessionChangedError(err)) throw err;
+        assertSameUser();
+        const verify = await D.getDocFromServer(mRef);
+        assertSameUser();
+        if (!verify.exists()) throw err;
+      }
+      assertSameUser();
+      knownMediaHashes.add(mediaEntry.hash);
+      mediaDataCache.set(mediaEntry.hash, mediaEntry.dataUrl);
+      return true;
     }
+
+    async function loadMediaByHash(hash) {
+      assertSameUser();
+      if (mediaDataCache.has(hash)) return mediaDataCache.get(hash);
+      const mRef = D.doc(mediasCol, hash);
+      const mDoc = await D.getDocFromServer(mRef);
+      assertSameUser();
+      if (!mDoc.exists()) return '';
+      const meta = mDoc.data();
+      const partsSnap = await D.getDocsFromServer(D.collection(mRef, 'partes'));
+      assertSameUser();
+      if (partsSnap.size !== meta.partes) {
+        throw new Error('Uma imagem da personagem está incompleta no armazenamento.');
+      }
+      const arr = new Array(meta.partes);
+      partsSnap.forEach(p => { arr[Number(p.id)] = p.data().texto; });
+      const dataUrl = arr.join('');
+      assertSameUser();
+      mediaDataCache.set(hash, dataUrl);
+      knownMediaHashes.add(hash);
+      return dataUrl;
+    }
+
+    async function listLegacyOnly() {
+      assertSameUser();
+      const legSnap = await D.getDocsFromServer(D.query(legacyCol, D.orderBy('data', 'desc'), D.limit(100)));
+      assertSameUser();
+      return legSnap.docs.map(docSnap => {
+        const d = docSnap.data();
+        return {
+          id: docSnap.id,
+          nome: d.nome || 'Personagem',
+          partes: d.partes || 1,
+          data: d.data && d.data.toDate ? d.data.toDate() : new Date()
+        };
+      });
+    }
+
+    async function listCharacters() {
+      assertSameUser();
+      let characters = [];
+      if (detectedStorageMode === 'v2') {
+        try {
+          const snap = await D.getDocsFromServer(D.query(charsCol, D.orderBy('atualizadoEm', 'desc'), D.limit(100)));
+          assertSameUser();
+          characters = snap.docs.map(docSnap => {
+            const d = docSnap.data();
+            return {
+              personagemId: docSnap.id,
+              nome: d.nome || 'Personagem sem nome',
+              especie: d.especie || '',
+              povo: d.povo || '',
+              familia: d.familia || '',
+              papelSocial: d.papelSocial || '',
+              nivel: typeof d.nivel === 'number' ? d.nivel : null,
+              narrativo: Boolean(d.narrativo),
+              retratoThumb: d.retratoThumb || '',
+              totalVersoes: Number(d.totalVersoes) || 1,
+              ultimaVersaoId: d.ultimaVersaoId || '',
+              temRascunhoExcedente: Boolean(d.temRascunhoExcedente),
+              arquivada: Boolean(d.arquivada),
+              campanhaId: d.campanhaId || '',
+              campanhaNome: d.campanhaNome || '',
+              atualizadoEm: d.atualizadoEm && d.atualizadoEm.toDate ? d.atualizadoEm.toDate() : new Date()
+            };
+          });
+        } catch (err) {
+          if (isSessionChangedError(err)) throw err;
+          if (isPermissionDeniedError(err)) {
+            detectedStorageMode = 'v1';
+          } else {
+            throw err;
+          }
+        }
+      }
+
+      let legacy = [];
+      try {
+        legacy = await listLegacyOnly();
+      } catch (err) {
+        if (isSessionChangedError(err)) throw err;
+        assertSameUser();
+        if (detectedStorageMode === 'v1') throw err;
+        legacy = [];
+      }
+      assertSameUser();
+      return { characters, legacy, storageMode: detectedStorageMode };
+    }
+
+    async function listVersions(charId) {
+      assertSameUser();
+      const verCol = D.collection(db, 'jornadas', uid, 'personagens', charId, 'versoes');
+      const snap = await D.getDocsFromServer(D.query(verCol, D.orderBy('data', 'desc'), D.limit(50)));
+      assertSameUser();
+      const out = snap.docs.map(docSnap => {
+        const d = docSnap.data();
+        return {
+          versaoId: docSnap.id,
+          personagemId: charId,
+          numero: Number(d.numero) || 1,
+          versaoAnteriorId: d.versaoAnteriorId || '',
+          nome: d.nome || 'Personagem',
+          rascunho: Boolean(d.rascunho),
+          bytesTotal: Number(d.bytesTotal) || 0,
+          partes: Number(d.partes) || 1,
+          midiasQtd: Number(d.midiasQtd) || 0,
+          data: d.data && d.data.toDate ? d.data.toDate() : new Date()
+        };
+      });
+      assertSameUser();
+      return out;
+    }
+
+    async function loadVersion(charId, versionId) {
+      assertSameUser();
+      const verRef = D.doc(db, 'jornadas', uid, 'personagens', charId, 'versoes', versionId);
+      const verSnap = await D.getDocFromServer(verRef);
+      assertSameUser();
+      if (!verSnap.exists()) throw new Error('Versão não encontrada na sua conta.');
+      const meta = verSnap.data();
+      const partsSnap = await D.getDocsFromServer(D.collection(verRef, 'partes'));
+      assertSameUser();
+      if (partsSnap.size !== meta.partes) {
+        throw new Error('Esta versão está com fragmentos incompletos. Tente abrir uma versão anterior no histórico.');
+      }
+      const chunks = new Array(meta.partes);
+      partsSnap.forEach(p => { chunks[Number(p.id)] = p.data().texto; });
+      const rawStripped = chunks.join('');
+      if (meta.sha256) {
+        const actualHash = await sha256Hex(rawStripped);
+        assertSameUser();
+        if (actualHash !== meta.sha256) throw new Error('Falha na verificação de integridade desta versão.');
+      }
+      const strippedObj = JSON.parse(rawStripped);
+      const hashes = collectMediaHashes(strippedObj);
+      const resolvedMap = new Map();
+      for (const h of hashes) {
+        assertSameUser();
+        resolvedMap.set(h, await loadMediaByHash(h));
+      }
+      const packet = hydrateDeduplicatedMedias(strippedObj, resolvedMap);
+      assertSameUser();
+      return { packet, meta };
+    }
+
+    async function removeRevision(card, version, other) {
+      assertSameUser();
+      const ref=D.doc(charsCol,card.personagemId);
+      const versions=D.collection(ref,'versoes');
+      const target=D.doc(versions,version.versaoId);
+      await D.runTransaction(db,async tx=>{
+        assertSameUser();
+        const a=await tx.get(ref), b=await tx.get(target);
+        if(!a.exists() || !b.exists() || a.data().ultimaVersaoId!==card.ultimaVersaoId || a.data().totalVersoes!==card.totalVersoes)throw Error('Atualize a biblioteca antes de excluir.');
+        const changes={totalVersoes:card.totalVersoes-1,atualizadoEm:D.serverTimestamp()};
+        if(card.ultimaVersaoId===version.versaoId && changes.totalVersoes>0){
+          if(!other)throw Error('Atualize o histórico.');
+          const prev=await tx.get(D.doc(versions,other.versaoId));
+          if(!prev.exists())throw Error('Atualize o histórico.');
+          const r=prev.data().resumo||{};
+          Object.assign(changes,{nome:prev.data().nome,especie:r.especie||'',povo:r.povo||'',familia:r.familia||'',papelSocial:r.papelSocial||'',nivel:r.nivel??null,narrativo:!!r.narrativo,retratoHash:r.retratoHash||'',retratoThumb:r.retratoThumb||'',ultimaVersaoId:other.versaoId,temRascunhoExcedente:!!prev.data().rascunho});
+        }
+        assertSameUser();
+        for(let i=0;i<b.data().partes;i++)tx.delete(D.doc(target,'partes',String(i)));
+        tx.delete(target);
+        if(changes.totalVersoes===0)tx.delete(ref);else tx.update(ref,changes);
+      });
+      assertSameUser();
+    }
+
     async function deleteVersion(id) {
       assertSameUser();
       const ref = D.doc(legacyCol, id);
@@ -259,6 +471,35 @@ export async function connect(config, callbacks) {
       return parsed;
     }
 
+    async function saveCharacterLegacyV1(packet, charId) {
+      assertSameUser();
+      const raw = JSON.stringify(packet);
+      const chunks = splitUtf16Safe(raw, CHUNK_SIZE);
+      if (chunks.length > MAX_VERSION_PARTS_V1) {
+        throw new Error('Ficha grande demais para o modo anterior de armazenamento (limite 12 fragmentos). Baixe uma cópia privada para guardar tudo.');
+      }
+      const ref = D.doc(legacyCol);
+      const batch = D.writeBatch(db);
+      const id = packet.current.identidade || {};
+      batch.set(ref, {
+        nome: String(id.apelido || id.nome_completo || 'Personagem').slice(0, 120),
+        data: D.serverTimestamp(),
+        partes: chunks.length
+      });
+      chunks.forEach((texto, i) => batch.set(D.doc(ref, 'partes', String(i)), { texto }));
+      assertSameUser();
+      await batch.commit();
+      assertSameUser();
+      return {
+        personagemId: charId,
+        versaoId: ref.id,
+        versaoNumero: null,
+        houveConcorrencia: false,
+        rascunho: Boolean(packet.rascunho_com_excedente),
+        storageMode: 'v1'
+      };
+    }
+
     async function saveCharacter(packet, contexto = {}) {
       assertSameUser();
       if (!navigator.onLine) {
@@ -273,17 +514,150 @@ export async function connect(config, callbacks) {
       if (!packet.current.extensoes_map) packet.current.extensoes_map = {};
       packet.current.extensoes_map.registro_biblioteca_id = charId;
 
+      if (detectedStorageMode === 'v1') {
+        return await saveCharacterLegacyV1(packet, charId);
+      }
 
-      const chunks=splitUtf16Safe(JSON.stringify(packet));
-      if(chunks.length>12) throw Error('Ficha grande demais para esta versão online. Baixe uma cópia privada para guardar suas mudanças.');
-      const ref=D.doc(legacyCol), batch=D.writeBatch(db), id=packet.current.identidade;
-      batch.set(ref,{nome:String(id.apelido||id.nome_completo||'Personagem').slice(0,120),data:D.serverTimestamp(),partes:chunks.length});
-      chunks.forEach((texto,i)=>batch.set(D.doc(ref,'partes',String(i)),{texto}));
+      const { stripped, mediaMap } = await extractDeduplicatedMedias(packet);
       assertSameUser();
-      await batch.commit();
-      assertSameUser();
-      return {personagemId:charId,versaoId:ref.id,rascunho:!!packet.rascunho_com_excedente};
+      if (mediaMap.size > MAX_UNIQUE_MEDIAS) {
+        throw new Error(`Esta ficha reúne ${mediaMap.size} imagens únicas (limite atual: ${MAX_UNIQUE_MEDIAS}). Remova ou arquive imagens excedentes, ou baixe a cópia privada.`);
+      }
+
+      const rawStripped = JSON.stringify(stripped);
+      const chunks = splitUtf16Safe(rawStripped, CHUNK_SIZE);
+      if (chunks.length > MAX_VERSION_PARTS_V2) {
+        throw new Error(`O texto da ficha ficou grande demais (${formatBytesBR(rawStripped.length)}). Baixe uma cópia privada pelo menu Ficha para guardar tudo com segurança.`);
+      }
+
+      try {
+        for (const mEntry of mediaMap.values()) {
+          assertSameUser();
+          await ensureMediaUploaded(mEntry);
+        }
+
+        const contentHash = await sha256Hex(rawStripped);
+        const portraitSrc = getPortraitCandidate(packet);
+        const retratoThumb = portraitSrc ? await buildTinyThumbnail(portraitSrc) : '';
+        const retratoHash = (portraitSrc && portraitSrc.length >= MEDIA_MIN_CHARS && portraitSrc.startsWith('data:image/'))
+          ? await sha256Hex(portraitSrc)
+          : '';
+        assertSameUser();
+
+        const id = packet.current.identidade || {};
+        const nome = String(contexto.apelido || id.apelido || id.nome_completo || 'Personagem sem nome').slice(0, 120);
+        const rascunho = Boolean(packet.rascunho_com_excedente);
+        const expectedBaseVersionId = typeof contexto.versaoBaseId === 'string' ? contexto.versaoBaseId : '';
+
+        const charRef = D.doc(charsCol, charId);
+        const verCol = D.collection(charRef, 'versoes');
+
+        const txResult = await D.runTransaction(db, async (tx) => {
+          assertSameUser();
+          const prevCharSnap = await tx.get(charRef);
+          assertSameUser();
+          const prevData = prevCharSnap.exists() ? prevCharSnap.data() : null;
+          const prevTotal = prevData ? (Number(prevData.totalVersoes) || 0) : 0;
+          const nextNum = prevTotal + 1;
+          const versaoAnteriorId = prevData ? String(prevData.ultimaVersaoId || '') : '';
+          const houveConcorrencia = Boolean(expectedBaseVersionId && prevData && versaoAnteriorId && versaoAnteriorId !== expectedBaseVersionId);
+
+          const verRef = D.doc(verCol);
+          const verId = verRef.id;
+
+          const resumo = {
+            nome,
+            especie: String(contexto.especie || id.especie || '').slice(0, 80),
+            povo: String(contexto.povo || '').slice(0, 80),
+            familia: String(contexto.familia || '').slice(0, 80),
+            papelSocial: String(contexto.papelSocial || id.papel_social || '').slice(0, 120),
+            nivel: (typeof contexto.nivel === 'number' && Number.isInteger(contexto.nivel)) ? contexto.nivel : null,
+            narrativo: Boolean(contexto.narrativo),
+            retratoHash,
+            retratoThumb,
+          };
+          tx.set(charRef, { personagemId:charId,...resumo,
+            totalVersoes: nextNum,
+            ultimaVersaoId: verId,
+            temRascunhoExcedente: rascunho,
+            arquivada: prevData ? Boolean(prevData.arquivada) : false,
+            campanhaId: prevData ? String(prevData.campanhaId || '') : '',
+            campanhaNome: prevData ? String(prevData.campanhaNome || '') : '',
+            criadoEm: prevData ? prevData.criadoEm : D.serverTimestamp(),
+            atualizadoEm: D.serverTimestamp()
+          });
+
+          tx.set(verRef, { resumo,
+            versaoId: verId,
+            personagemId: charId,
+            numero: nextNum,
+            versaoAnteriorId,
+            nome,
+            rascunho,
+            bytesTotal: rawStripped.length,
+            partes: chunks.length,
+            midiasQtd: mediaMap.size,
+            sha256: contentHash,
+            data: D.serverTimestamp()
+          });
+
+          chunks.forEach((texto, idx) => {
+            tx.set(D.doc(verRef, 'partes', String(idx)), { texto });
+          });
+
+          return { verId, nextNum, versaoAnteriorId, houveConcorrencia };
+        });
+
+        assertSameUser();
+        return {
+          personagemId: charId,
+          versaoId: txResult.verId,
+          versaoNumero: txResult.nextNum,
+          versaoAnteriorId: txResult.versaoAnteriorId,
+          houveConcorrencia: txResult.houveConcorrencia,
+          rascunho,
+          bytesTexto: rawStripped.length,
+          midiasUnicas: mediaMap.size,
+          storageMode: 'v2'
+        };
+      } catch (err) {
+        if (isSessionChangedError(err)) throw err;
+        if (isPermissionDeniedError(err)) {
+          detectedStorageMode = 'v1';
+          return await saveCharacterLegacyV1(packet, charId);
+        }
+        throw err;
+      }
     }
-    callbacks.onSessionChange({user,verified:true,email:user.email||'',sessionSeq:myCloudSeq,listCharacters,loadLegacyVersion,saveCharacter,deleteVersion});
+
+    async function duplicateCharacter(sourceCharId, sourceVersionId) {
+      assertSameUser();
+      const { packet } = await loadVersion(sourceCharId, sourceVersionId);
+      assertSameUser();
+      const cloned = structuredClone(packet);
+      const newId = safeId('', 'per');
+      const id = cloned.current.identidade || {};
+      const baseName = String(id.apelido || id.nome_completo || 'Personagem').trim();
+      id.apelido = `${baseName} (cópia)`.slice(0, 120);
+      if (id.nome_completo) id.nome_completo = `${id.nome_completo} (cópia)`.slice(0, 120);
+      if (!cloned.current.extensoes_map) cloned.current.extensoes_map = {};
+      cloned.current.extensoes_map.registro_biblioteca_id = newId;
+      const saved = await saveCharacter(cloned, { personagemId: newId, apelido: id.apelido });
+      assertSameUser();
+      return saved;
+    }
+
+    async function setArchived(charId, arquivada) {
+      assertSameUser();
+      const charRef = D.doc(charsCol, charId);
+      await D.updateDoc(charRef, { arquivada: Boolean(arquivada), atualizadoEm: D.serverTimestamp() });
+      assertSameUser();
+    }
+
+    callbacks.onSessionChange({
+      user, verified: true, email: user.email || '', sessionSeq: myCloudSeq,
+      listCharacters, listVersions, loadVersion, loadLegacyVersion, deleteVersion, removeRevision,
+      saveCharacter, duplicateCharacter, setArchived
+    });
   });
 }
