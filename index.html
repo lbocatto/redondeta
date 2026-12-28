@@ -3111,6 +3111,7 @@ function applyInterfaceTexts() {
           ${status ? `<span class="card-status ${statusClass}">${status}</span>` : ''}
         </div>
         <div class="card-title">${title}</div>
+          ${id==='MESTRE-2023-001' ? `<a href="acervo/peninha.html" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="display:inline-flex;align-items:center;position:relative;z-index:3;background:#eed598;color:#272113;padding:9px 14px;margin:8px 0;border-radius:6px;font:600 15px/1.4 system-ui;text-decoration:none">Abrir MAP de Peninha ↗</a>` : ''}
         ${subtitle ? `<div class="card-subtitle">${subtitle}</div>` : ''}
         <div class="card-snippet">${snippet}</div>
         <div class="card-footer">
@@ -3267,6 +3268,7 @@ function applyInterfaceTexts() {
         <div class="detail-header">
           ${id ? `<span class="detail-id-badge">${id}</span>` : ''}
           <h2 class="detail-title">${title}</h2>
+          ${id==='MESTRE-2023-001' ? `<a href="acervo/peninha.html" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="display:inline-flex;align-items:center;position:relative;z-index:3;background:#eed598;color:#272113;padding:9px 14px;margin:8px 0;border-radius:6px;font:600 15px/1.4 system-ui;text-decoration:none">Abrir MAP de Peninha ↗</a>` : ''}
           <div class="detail-meta-row">
             ${status ? `<span>Status: <strong>${status}</strong></span>` : ''}
             ${item['Ano'] ? `<span>Ano: <strong>${item['Ano']}</strong></span>` : ''}
