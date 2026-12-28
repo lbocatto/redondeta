@@ -561,7 +561,7 @@ function openSheet(pacote = null, opcoes = {}) {
   frame.id = 'mapFrame';
   frame.title = 'MAP 15 • Ficha da personagem';
   frame.sandbox = 'allow-scripts allow-modals allow-downloads allow-forms';
-  frame.src = 'mapa.html?v=040r2';
+  frame.src = 'mapa.html?v=041';
   $('session').append(frame);
 }
 
