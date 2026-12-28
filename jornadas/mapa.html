@@ -2177,6 +2177,74 @@ function buildPublicSanitizedPreview(original, jogador) {
   return pub;
 }
 
+
+const publicChoices=new WeakMap();
+function reviewCopy(pub,source,rows=[]){
+ if(!pub)return rows;
+ if(!publicChoices.has(source))publicChoices.set(source,new Map());
+ const choices=publicChoices.get(source);
+ const pattern=/https?:\/\/(?:docs|drive)\.google\.com\/[^\s<>"']*/gi;
+ function visit(obj,path=''){
+ for(const [k,v] of Object.entries(obj)){
+ const p=Array.isArray(obj)?path+'['+k+']':path?path+'.'+k:k;
+ if(v&&typeof v==='object'){visit(v,p);continue}
+ if(typeof v!=='string'||!v||BASE64_DATA_URI_RE.test(v))continue;
+ if(!p.endsWith('.relato')&&p!=='identidade.autoria_publica'&&!INTERNAL_LINK_RE.test(v))continue;
+ const key=JSON.stringify([p,v]),label=describePublicFieldPath(p,pub).replace(/link_libras/g,'vídeo em Libras').replace(/link_producao/g,'produção');
+ if(p==='identidade.autoria_publica'&&!INTERNAL_LINK_RE.test(v)){
+ rows.push({key,label:'Assinatura pública',value:v,signature:true});
+ if(choices.get(key)!==v)obj[k]='';
+ continue;
+ }
+ let str=v;
+ if(p.endsWith('.relato')&&p.startsWith('ficha_normalizada.diario[')){
+ rows.push({key,label,value:v,story:true});
+ str=choices.get(key)??v;
+ }
+ let n=0;
+ obj[k]=str.replace(pattern,url=>{
+ const id=JSON.stringify([p,n++,url]);
+ rows.push({key:id,label,value:url});
+ return choices.get(id)||'';
+ });
+ }
+ if(Array.isArray(obj.links))obj.links=obj.links.filter(Boolean);
+ }
+ visit(pub);
+ return rows;
+}
+function reviewPanel(rows,source){
+ const choices=publicChoices.get(source);
+ if(!rows.length)return '';
+ return '<fieldset><legend>O que o visitante poderá ver</legend><p>Links do Drive e Docs ficam ocultos por padrão. A autorização vale para esta ficha aberta. Ao reabrir, revise antes de salvar novamente. A cópia publicada continua disponível até ser atualizada ou revogada.</p>'+
+ rows.map((r,i)=>{
+ const selected=choices?.get(r.key);
+ return '<div style="margin:12px 0;overflow-wrap:anywhere"><strong>'+esc(r.label)+'</strong>'+
+ (r.story?'<details><summary>Editar relato só na cópia pública</summary><textarea rows="6" data-story="'+i+'">'+esc(selected??r.value)+'</textarea><button type="button" data-review="'+i+'">Aplicar texto público</button></details>':
+ '<div>'+esc(selected||r.value)+'</div><button type="button" data-review="'+i+'">'+(selected?'Manter privado':r.signature?'Autorizar assinatura':'Autorizar link')+'</button>'+
+ (r.signature?'':' <button type="button" data-replace="'+i+'">Substituir na cópia pública</button>'))+'</div>';
+ }).join('')+'</fieldset>';
+}
+function bindReview(rows,source){
+ const choices=publicChoices.get(source);
+ modal.querySelectorAll('[data-review],[data-replace]').forEach(btn=>btn.onclick=()=>{
+ const idx=btn.dataset.review??btn.dataset.replace,r=rows[idx];
+ if(r.story)choices.set(r.key,modal.querySelector('[data-story="'+idx+'"]').value);
+ else if(btn.dataset.replace===undefined&&choices.has(r.key))choices.delete(r.key);
+ else{
+ let value=r.value;
+ if(!r.signature){
+ if(btn.dataset.replace!==undefined)value=prompt('Endereço HTTPS para a cópia pública',value)?.trim();
+ if(!value)return;
+ try{const u=new URL(value);if(u.protocol!=='https:'||u.username||u.password||/[\s<>"']/.test(value))throw Error()}catch{alert('Informe um link HTTPS válido.');return}
+ if(!confirm('Qualquer leitor poderá repassar este endereço. Confira as permissões do documento no Drive. Autorizar?\n'+value))return;
+ }else if(!confirm('Exibir esta assinatura a qualquer leitor? '+value))return;
+ choices.set(r.key,value);
+ }
+ const scroll=modal.scrollTop;
+ openPermissionsModal({preserveOpen:true});modal.scrollTop=scroll;
+ });
+}
 function scanPublicObjectRecursive(pubObj, jogador, sourceCharForPrivateMedia = null) {
   const alertas = [];
   if (!pubObj || typeof pubObj !== 'object') return alertas;
@@ -2233,7 +2301,8 @@ function scanPublicObjectRecursive(pubObj, jogador, sourceCharForPrivateMedia = 
     const mEmail = EMAIL_RE.exec(raw);
     if (mEmail) pushAlert('bloqueio', 'email', path, mEmail[0], 'Endereço de e-mail detectado. Edite este campo ou mantenha o item privado antes de exportar.', raw);
 
-    const mLink = INTERNAL_LINK_RE.exec(raw);
+    const approved=publicChoices.get(sourceCharForPrivateMedia);
+    const mLink = INTERNAL_LINK_RE.exec(raw.replace(/https:\/\/(?:docs|drive)\.google\.com\/[^\s<>"']*/gi,url=>approved&&Array.from(approved.values()).includes(url)?'':url));
     if (mLink) pushAlert('bloqueio', 'link_interno', path, mLink[0], 'Link interno (Drive/Docs/local) detectado. Remova o link antes de exportar.', raw);
 
     for (const pm of privMediaNames) {
@@ -2252,6 +2321,7 @@ function scanPublicObjectRecursive(pubObj, jogador, sourceCharForPrivateMedia = 
 
     // 4. Possivel falso positivo em nome ficcional -> confirmacao individual obrigatoria
     for (const ct of civilTokens) {
+    if (path==='identidade.autoria_publica' && publicChoices.get(sourceCharForPrivateMedia)?.get(JSON.stringify([path,rawVal]))===rawVal) return;
       if (hasWordMatchPt(raw, ct.val)) {
         pushAlert(
           'confirmavel',
@@ -2310,8 +2380,8 @@ const PERM_COLLECTIONS_META = [
     title: (x) => x.nome || '(Saber sem nome)',
     sub: (x) => `Foco ${x.nivel_foco || 1}` + (x.ativo ? ' · ativo' : ' · inativo') + (isArchived(x) ? ' · arquivado' : '') },
   { key: 'percurso', icon: '🧭', label: 'Percurso, Quests e Sidequests', empty: 'Nenhuma quest registrada.',
-    title: (x) => x.titulo || '(Quest sem título)',
-    sub: (x) => `${x.tipo === 'sidequest' ? 'Sidequest' : 'Quest'} · ${x.exp_ganha || 0} EXP` + (isArchived(x) ? ' · arquivado' : '') },
+    title: x=>x.nome||x.titulo||'(Quest sem título)',
+    sub: (x) => `${x.tipo === 'sidequest' ? 'Sidequest' : 'Quest'} · ${x.exp_creditada ?? x.exp_ganha ?? 0} EXP` + (isArchived(x) ? ' · arquivado' : '') },
   { key: 'galeria', icon: '🖼️', label: 'Galeria e Retrato da Triagem', empty: 'Nenhuma imagem na galeria.',
     title: (x, i) => x.legenda || `Imagem ${i + 1}`,
     sub: (x) => (x.principal ? 'Retrato principal · ' : '') + (x.etapa_processo || 'galeria') + (isArchived(x) ? ' · arquivado' : '') },
@@ -2513,6 +2583,7 @@ function inspectPublicExportState(char = state.current, jogador = state.jogador)
   });
 
   const sanitizedPreview = buildPublicSanitizedPreview(char, jogador);
+  reviewCopy(sanitizedPreview,char);
   const alertasTextoLivre = scanPublicObjectRecursive(sanitizedPreview, jogador, char);
   const confirmSet = state.publicPrivacyConfirmations instanceof Set ? state.publicPrivacyConfirmations : (state.publicPrivacyConfirmations = new Set());
   for (const al of alertasTextoLivre) {
@@ -2642,6 +2713,7 @@ function openPermissionsModal(options = {}) {
   }
   const diag = inspectPublicExportState(state.current, state.jogador);
   const char = state.current;
+  const reviewRows=reviewCopy(buildPublicSanitizedPreview(char,state.jogador),char);
   const id = char.identidade || {};
   const permGeral = (char.controle && char.controle.permissao_padrao) || 'privado';
   const famObj = findFamily(id.povo_id, id.familia_id);
@@ -2656,7 +2728,7 @@ function openPermissionsModal(options = {}) {
         <p style="margin:6px 0 0">A segurança do contrato não é desativada. Revise abaixo os campos exatos que impedem a geração da cópia pública:</p>
         ${diag.bloqueios.map((b) => `
           <div class="perm-block-item">
-            <div><strong>${esc(b.titulo)}</strong> · <span class="perm-path">${esc(b.caminho)} = "${esc(b.valor)}"</span></div>
+            <div><strong>${esc(b.titulo)}</strong></div>
             <div style="margin-top:4px">${esc(b.detalhe)}</div>
             ${b.tipo === 'excesso' ? `<div style="margin-top:6px"><button type="button" class="sm danger" data-act="zero-excess-close">↺ Regularizar pontos excedentes</button></div>` : ''}
             ${(b.tipo === 'no_raiz' || b.tipo === 'secao_essencial') ? `<div style="margin-top:6px"><button type="button" class="sm" data-act="perm-fix-block" data-sec="${esc(b.secao)}" data-field="${esc(b.campo)}">🌐 Autorizar campo ${esc(b.caminho)} como público</button></div>` : ''}
@@ -2697,6 +2769,7 @@ function openPermissionsModal(options = {}) {
       A publicação no Acervo Vivo <strong>não acontece automaticamente</strong> — depende de entrega e curadoria do Professor-Mestre.
       Sua <strong>personagem privada original continua intacta</strong>.
     </div>
+  ${reviewPanel(reviewRows,char)}
     ${(() => {
       const confs = (diag.alertasTextoLivre || []).filter(a => a.severidade === 'confirmavel');
       if (!confs.length) return '';
@@ -2704,7 +2777,7 @@ function openPermissionsModal(options = {}) {
       return `<div class="note" role="region" aria-label="Confirmação de possíveis nomes pessoais">
         <strong>Revisão obrigatória de possíveis nomes pessoais em texto livre (${confs.length}):</strong>
         <p style="margin:4px 0 6px">Se o termo abaixo for um nome ficcional (falso positivo), marque a confirmação individual. Se for dado pessoal real, edite o texto na ficha antes de exportar.</p>
-        ${confs.map(a => `<div class="perm-warn-item"><div><strong>${esc(a.rotulo)}</strong> · <span class="perm-path">${esc(a.caminho)}</span></div><div style="margin-top:4px">${esc(a.motivo)}</div><label class="perm-confirm-label"><input type="checkbox" data-perm-confirm-key="${esc(a.chave)}" ${cset.has(a.chave) ? 'checked' : ''}><span>Confirmo que este trecho é ficcional e não expõe dados pessoais.</span></label></div>`).join('')}
+        ${confs.map(a => `<div class="perm-warn-item"><div><strong>${esc(a.rotulo)}</strong></div><div style="margin-top:4px">${esc(a.motivo)}</div><label class="perm-confirm-label"><input type="checkbox" data-perm-confirm-key="${esc(a.chave)}" ${cset.has(a.chave) ? 'checked' : ''}><span>Confirmo que este trecho é ficcional e não expõe dados pessoais.</span></label></div>`).join('')}
       </div>`;
     })()}
 
@@ -2712,7 +2785,7 @@ function openPermissionsModal(options = {}) {
 
     <div class="perm-section">
       <fieldset class="perm-fieldset">
-        <legend>1. Permissão geral da ficha (<span class="perm-path">controle.permissao_padrao</span>)</legend>
+<legend>1. Permissão geral da ficha</legend>
         <label for="permGlobalSelect">Autorização geral para gerar cópia pública</label>
         <select id="permGlobalSelect" class="perm-select" style="width:100%;margin-top:6px" data-perm-global="permissao_padrao">
           <option value="privado" ${permGeral === 'privado' ? 'selected' : ''}>🔒 Privado — bloqueia exportação pública (padrão seguro da Triagem)</option>
@@ -2731,10 +2804,10 @@ function openPermissionsModal(options = {}) {
         <div class="perm-identity-box"><strong>Legado</strong>${esc((id.legado || 'Sem legado preenchido.').slice(0, 120))}${(id.legado || '').length > 120 ? '…' : ''}</div>
       </div>
       <div style="margin-top:12px;padding-top:10px;border-top:1px dashed var(--line)">
-        <label for="permAutoriaInput">Autoria pública opcional (iniciais ou em branco)</label>
+<label for="permAutoriaInput">Assinatura artística ou iniciais (opcional)</label>
         <input id="permAutoriaInput" type="text" maxlength="40" value="${esc(id.autoria_publica || '')}" placeholder="Ex.: L.B.P. ou deixe em branco" data-perm-autoria="1">
         <small style="display:block;margin-top:4px;color:var(--ink-soft)">
-          Use apenas iniciais ou deixe vazio. Não coloque seu nome civil completo aqui — a camada <code>jogador</code> é sempre removida automaticamente.
+Autorize a assinatura acima para exibi-la. O perfil privado permanece oculto.
         </small>
       </div>
     </div>
@@ -2814,7 +2887,7 @@ function openPermissionsModal(options = {}) {
             : `<div class="perm-preview-portrait" style="display:grid;place-items:center;font-size:11px;color:var(--ink-soft);text-align:center;padding:4px">Sem retrato público</div>`}
           <div>
             <strong>${esc(id.apelido || id.nome_completo || 'Personagem sem nome')}</strong>
-            ${id.autoria_publica ? ` · <span class="chip">Autoria: ${esc(id.autoria_publica)}</span>` : ' · <span class="chip">Autoria pública em branco</span>'}
+            ${diag.pub?.identidade?.autoria_publica ? ` · <span class="chip">Autoria: ${esc(diag.pub?.identidade?.autoria_publica)}</span>` : ' · <span class="chip">Autoria pública em branco</span>'}
             <div style="font-size:12.5px;color:var(--ink-soft);margin-top:3px">
               ${famObj ? `${esc(famObj.povo)} · ${esc(famObj.familia)}` : 'Povo/Família em aberto'}
               ${id.especie ? ` · ${esc(id.especie)}` : ''}
@@ -2852,6 +2925,7 @@ function openPermissionsModal(options = {}) {
     </div>
   `);
 
+  bindReview(reviewRows,char);
   const globalSel = modal.querySelector('[data-perm-global="permissao_padrao"]');
   if (globalSel) {
     globalSel.onchange = () => {
@@ -3193,10 +3267,10 @@ function projetarLeitura(){
  try{
  const p=buildPublicCharacter(),i=p.identidade,f=p.ficha_normalizada;
  const textos=(...a)=>a.filter(x=>typeof x==='string'&&x.trim()).join(' · ');
- const cards=(arr)=> (arr||[]).filter(x=>x.permissao==='publico'&&!x.arquivamento?.arquivado).map(x=>[textos(x.titulo,x.nome,x.tipo),textos(x.descricao,x.relato,x.reflexao_aluno,x.rubrica_publica,x.efeito,x.motivo,typeof x.quantidade==='number'?'Quantidade '+x.quantidade:'')]).filter(a=>a.some(Boolean));
+ const cards=(arr)=> (arr||[]).filter(x=>x.permissao==='publico'&&!x.arquivamento?.arquivado).map(x=>[textos(x.titulo,x.nome,x.tipo),textos(x.descricao,x.link_libras,x.link_producao,...(Array.isArray(x.links)?x.links:[]),typeof x.exp_creditada==='number'?x.exp_creditada+' EXP':'',x.relato,x.reflexao_aluno,x.rubrica_publica,x.efeito,x.motivo,typeof x.quantidade==='number'?'Quantidade '+x.quantidade:'')]).filter(a=>a.some(Boolean));
  const retrato=p.controle.retrato||(f.galeria||[]).find(x=>x.principal&&x.permissao==='publico'&&!isArchived(x))?.src;
  return {nome:textos(...new Set([i.apelido,i.nome_completo]))||'Personagem',retrato:typeof retrato==='string'&&/^data:image\/(png|jpeg|webp);base64,/.test(retrato)?retrato:'',
- ficha:[['Espécie',i.especie],['Papel social',i.papel_social],['História',i.historia],['Legado',i.legado],['Domínio ancestral',i.dominio_ancestral]].filter(a=>typeof a[1]==='string'&&a[1]).concat(cards(f.tracos)),
+ ficha:[['Autoria',i.autoria_publica],['Espécie',i.especie],['Papel social',i.papel_social],['História',i.historia],['Legado',i.legado],['Domínio ancestral',i.dominio_ancestral]].filter(a=>typeof a[1]==='string'&&a[1]).concat(cards(f.tracos)),
  bolsa:[...cards(f.bolsa),...cards(f.conhecimentos)],percurso:cards(f.percurso),diario:cards(f.diario)};
  }catch(e){return {erro:e.message||'Revise as permissões.'}}
 }
@@ -3260,15 +3334,16 @@ function buildPublicCharacter() {
     rascunho_com_excedente: false,
     exportado_em: ts
   };
+  reviewCopy(pub,original);
   const freeTextAlerts = scanPublicObjectRecursive(pub, state.jogador, original);
   const hardBlocks = freeTextAlerts.filter(a => a.severidade === 'bloqueio');
   if (hardBlocks.length) {
-    throw new Error(`Exportação pública bloqueada por dado pessoal ou anexo privado em ${hardBlocks[0].rotulo} (${hardBlocks[0].caminho}): ${hardBlocks[0].motivo}`);
+    throw new Error(`Exportação pública bloqueada por dado pessoal ou anexo privado em ${hardBlocks[0].rotulo}: ${hardBlocks[0].motivo}`);
   }
   const confirmSetPub = state.publicPrivacyConfirmations instanceof Set ? state.publicPrivacyConfirmations : new Set();
   const pendingConfirms = freeTextAlerts.filter(a => a.severidade === 'confirmavel' && !confirmSetPub.has(a.chave));
   if (pendingConfirms.length) {
-    throw new Error(`Revisão obrigatória pendente em ${pendingConfirms[0].rotulo} (${pendingConfirms[0].caminho}). Confirme individualmente na Central de Permissões antes de exportar.`);
+    throw new Error(`Revisão obrigatória pendente em ${pendingConfirms[0].rotulo}. Confirme individualmente na Central de Permissões antes de exportar.`);
   }
   return pub;
 }
