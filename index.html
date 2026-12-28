@@ -4096,6 +4096,7 @@ function applyInterfaceTexts() {
           <div>
             <span style="font-weight: 800; color: var(--text-ink-dark);">${m['Nome / Entidade']}</span>
             <span style="font-size: 0.82rem; color: var(--atlas-tone-140); margin-left: 8px;">(${m['Tipo de entidade']})</span>
+            ${m['ID Universal']==='MESTRE-2023-001' ? `<a href="acervo/peninha.html" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="display:inline-flex;align-items:center;position:relative;z-index:3;background:#eed598;color:#272113;padding:9px 14px;margin:8px 0;border-radius:6px;font:600 15px/1.4 system-ui;text-decoration:none">Abrir MAP de Peninha ↗</a>` : ''}
             ${m['Região / Contexto'] ? `<span style="font-size: 0.8rem; opacity: 0.75; margin-left: 8px;">— ${m['Região / Contexto']}</span>` : ''}
           </div>
           <span class="rel-badge">${m['ID Universal']}</span>
