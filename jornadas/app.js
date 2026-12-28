@@ -406,6 +406,10 @@ function forceCloseSheetForSessionChange(bannerMsg = '', kind = '') {
   currentEditorSessionId = null;
   latestMapEditSeq = 0;
   currentBaseDraftRevId = '';
+  currentIsHistoricalVersion = false;
+  currentOpenedFromDraft = false;
+  pendingIntervReqId = '';
+  pendingIntervMap.clear();
   $('session').hidden = true;
   $('home').hidden = false;
   setSaveBadge('Pronta', '');
@@ -415,7 +419,77 @@ function forceCloseSheetForSessionChange(bannerMsg = '', kind = '') {
 }
 
 let recoveredKey='';
-import {areas,serializar,render} from './leitura.js?v=035';
+import {areas,serializar,render} from './leitura.js?v=040r2';
+import { createCampanhasApi } from './campanhas-cloud.js?v=040r2';
+import { renderMinhasCampanhasView } from './campanhas.js?v=040r2';
+import { renderMesaProfessorView } from './mesa.js?v=040r2';
+
+let mesaFeatureEnabled = true;
+let activeRole = { professorMestre: false, mestrinho: false, ativo: false, nomePublico: '' };
+let activeCampApi = null;
+let activeEnv = 'personagens';
+let currentIsHistoricalVersion = false;
+let currentOpenedFromDraft = false;
+let pendingIntervMap = new Map();
+let pendingIntervReqId = '';
+
+function setActiveEnv(env) {
+  if (!mesaFeatureEnabled) env = 'personagens';
+  if (env === 'mesa' && !(activeRole && activeRole.professorMestre)) env = 'personagens';
+  activeEnv = env;
+  const isPer = env === 'personagens', isCam = env === 'campanhas', isMes = env === 'mesa';
+  if ($('viewPersonagensWrap')) $('viewPersonagensWrap').hidden = !isPer;
+  if ($('viewCampanhas')) $('viewCampanhas').hidden = !isCam;
+  if ($('viewMesa')) $('viewMesa').hidden = !isMes;
+  if ($('navPersonagens')) $('navPersonagens').setAttribute('aria-selected', String(isPer));
+  if ($('navCampanhas')) $('navCampanhas').setAttribute('aria-selected', String(isCam));
+  if ($('navMesa')) $('navMesa').setAttribute('aria-selected', String(isMes));
+  const mySeq = sessionSeq, myUid = getSessionUid();
+  if (isCam && mesaFeatureEnabled && activeCampApi && activeSession?.verified) {
+    renderMinhasCampanhasView($('viewCampanhas'), {
+      session: activeSession, campApi: activeCampApi,
+      isCurrent: () => isSessionCurrent(mySeq, myUid),
+      onOpenCharacter: async (charId) => {
+        const card = cachedChars.find(c => c.personagemId === charId);
+        if (!card) throw new Error('Personagem não encontrada na biblioteca. Atualize a lista.');
+        const { packet } = await activeSession.loadVersion(card.personagemId, card.ultimaVersaoId);
+        if (!isSessionCurrent(mySeq, myUid)) return;
+        openSheet(packet, { recordId: card.personagemId, versaoBaseId: card.ultimaVersaoId, modoAventura: false, versaoHistorica: false });
+      },
+      onBanner: showBanner,
+      dialog: $('mesaModal')
+    });
+  }
+  if (isMes && mesaFeatureEnabled && activeCampApi && activeSession?.verified && activeRole?.professorMestre) {
+    renderMesaProfessorView($('viewMesa'), {
+      session: activeSession, role: activeRole, campApi: activeCampApi,
+      isCurrent: () => isSessionCurrent(mySeq, myUid),
+      onBanner: showBanner,
+      dialog: $('mesaModal')
+    });
+  }
+}
+if ($('navPersonagens')) $('navPersonagens').onclick = () => setActiveEnv('personagens');
+if ($('navCampanhas')) $('navCampanhas').onclick = () => setActiveEnv('campanhas');
+if ($('navMesa')) $('navMesa').onclick = () => setActiveEnv('mesa');
+
+async function verificarIntervencoesDaFichaAberta() {
+  if (!mesaFeatureEnabled || !activeCampApi || !activeSession?.verified || !currentCharId || !frame || !mapReady) return;
+  if (busySave || pendingSaveRequest) return;
+  if (currentIsHistoricalVersion) {
+    setSessionStatus('Versão histórica aberta — intervenções pendentes só são incorporadas na versão mais recente.');
+    return;
+  }
+  const mySeq = sessionSeq, myUid = getSessionUid(), cid = currentCharId, edId = currentEditorSessionId;
+  try {
+    const pends = await activeCampApi.listarIntervencoesPendentesDoTitular(cid);
+    if (!isSessionCurrent(mySeq, myUid) || !frame || currentCharId !== cid || currentEditorSessionId !== edId || !pends.length) return;
+    if (busySave || pendingSaveRequest) return;
+    pendingIntervMap = new Map(pends.map(p => [p.id, p]));
+    pendingIntervReqId = 'int-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
+    sendToMap({ tipo: 'online:aplicar_intervencoes', reqId: pendingIntervReqId, intervencoes: pends });
+  } catch {}
+}
 let autoLink=false,pedidoLink='';
 const painel=$('painelLink'),actions=$('acoesLink'),infoLink=$('statusLink'),amostra=$('amostra');
 $('sairLink').onclick=()=>painel.close();
@@ -473,6 +547,10 @@ function openSheet(pacote = null, opcoes = {}) {
   currentEditorSessionId = null;
   latestMapEditSeq = 0;
   currentBaseDraftRevId = (opcoes && typeof opcoes.baseDraftRevId === 'string') ? opcoes.baseDraftRevId : '';
+  currentIsHistoricalVersion = Boolean(opcoes && opcoes.versaoHistorica);
+  currentOpenedFromDraft = Boolean(opcoes && opcoes.iniciarComoPendente);
+  pendingIntervReqId = '';
+  pendingIntervMap.clear();
   pendingLoad = pacote ? { pacote, opcoes } : null;
 
   $('home').hidden = true;
@@ -483,7 +561,7 @@ function openSheet(pacote = null, opcoes = {}) {
   frame.id = 'mapFrame';
   frame.title = 'MAP 15 • Ficha da personagem';
   frame.sandbox = 'allow-scripts allow-modals allow-downloads allow-forms';
-  frame.src = 'mapa.html?v=035';
+  frame.src = 'mapa.html?v=040r2';
   $('session').append(frame);
 }
 
@@ -553,9 +631,163 @@ window.addEventListener('message', async (ev) => {
   if (msg.editorSessionId && currentEditorSessionId && msg.editorSessionId !== currentEditorSessionId) return;
 
   if(msg.tipo==='online:previa'&&msg.reqId===pedidoLink&&msg.personagemId===currentCharId){abrirLink(msg);return}
+  if (msg.tipo === 'online:intervencoes_aplicadas' && msg.reqId === pendingIntervReqId && msg.personagemId === currentCharId) {
+    const mySeq = sessionSeq, myUid = getSessionUid(), scopeKey = getScopeKey();
+    const sess = activeSession, campApiRef = activeCampApi;
+    const savedCharId = String(msg.personagemId || currentCharId || '');
+    const savedEditorSessionId = String(msg.editorSessionId || currentEditorSessionId || '');
+    const savedEditSeq = typeof msg.editSeq === 'number' ? msg.editSeq : latestMapEditSeq;
+    const savedRevId = String(msg.revId || `${savedEditorSessionId}:${savedEditSeq}`);
+    const savedBaseDraftRevId = typeof msg.baseDraftRevId === 'string' ? msg.baseDraftRevId : currentBaseDraftRevId;
+    const appliedIds = Array.isArray(msg.aplicadas) ? msg.aplicadas : [];
+    const alreadyIds = Array.isArray(msg.jaAplicadas) ? msg.jaAplicadas : [];
+    const reqIdCopy = pendingIntervReqId;
+    const saveStartedAt = Date.now();
+    pendingIntervReqId = '';
+
+    if (savedEditorSessionId === currentEditorSessionId && savedEditSeq > latestMapEditSeq) {
+      latestMapEditSeq = savedEditSeq;
+    }
+
+    if (!appliedIds.length && alreadyIds.length && sess?.verified && campApiRef) {
+      const toReconcile = alreadyIds.map(id => pendingIntervMap.get(id)).filter(Boolean);
+      campApiRef.confirmarIntervencoesAplicadas(toReconcile, currentLoadedVersionId || '').catch(() => {});
+      return;
+    }
+
+    if (!appliedIds.length || !sess?.verified || !campApiRef || !msg.pacote) return;
+
+    const existingLocalDrafts = await listLocalDraftsForScope(scopeKey);
+    if (!isSessionCurrent(mySeq, myUid)) return;
+    const hasExistingDraftForChar = existingLocalDrafts.some(d => d && d.personagemId === savedCharId);
+    const shouldDeferAutoSave = Boolean(msg.dirtyAntes || currentOpenedFromDraft || hasExistingDraftForChar || busySave || pendingSaveRequest || !navigator.onLine);
+    if (shouldDeferAutoSave) {
+      mapDirty = true;
+      setSaveBadge('● Intervenção aplicada (salve)', 'dirty');
+      setSessionStatus(`Intervenção da campanha aplicada na ficha (${appliedIds.length}) — clique em Salvar na minha conta para consolidar junto com suas edições.`);
+      return;
+    }
+
+    if (!msg.leitura || typeof msg.leitura !== 'object') {
+      mapDirty = true;
+      setSaveBadge('● Salve para confirmar', 'dirty');
+      setSessionStatus('Intervenção aplicada na tela — clique em Salvar na minha conta para consolidar.');
+      return;
+    }
+
+    busySave = true;
+    activeSaveReqId = reqIdCopy;
+    syncSaveButtonState();
+    setSaveBadge('⏳ Confirmando…', '');
+    setSessionStatus('Incorporando intervenção da campanha…');
+
+    let fichaSalva = false;
+    let savedVersionId = currentLoadedVersionId || '';
+    let intervencaoConfirmada = false;
+    let projecaoSincronizada = false;
+
+    try {
+      const ctx = { leitura: msg.leitura, ...(msg.contexto || {}), versaoBaseId: currentLoadedVersionId || '' };
+      const saved = await withTimeout(
+        sess.saveCharacter(msg.pacote, ctx),
+        SAVE_COMMIT_TIMEOUT_MS,
+        'Tempo limite ao salvar intervenção. Clique em Salvar na minha conta.'
+      );
+      if (!isSessionCurrent(mySeq, myUid)) return;
+      fichaSalva = true;
+      savedVersionId = saved.versaoId || savedVersionId;
+
+      const stillSameCharAndIframe = Boolean(frame && currentEditorSessionId === savedEditorSessionId && currentCharId === savedCharId);
+      if (stillSameCharAndIframe) currentLoadedVersionId = savedVersionId;
+
+      const hasNewerBeforeTx = Boolean(stillSameCharAndIframe && latestMapEditSeq > savedEditSeq);
+      const draftRes = await deleteLocalDraftIfNotNewer(scopeKey, savedCharId, {
+        editorSessionId: savedEditorSessionId,
+        editSeq: savedEditSeq,
+        revId: savedRevId,
+        baseDraftRevId: savedBaseDraftRevId,
+        reqId: reqIdCopy,
+        startedAt: saveStartedAt,
+        hasLocalNewerEdits: hasNewerBeforeTx
+      });
+      if (!isSessionCurrent(mySeq, myUid)) return;
+      const hasPosterior = hasNewerBeforeTx || Boolean(frame && currentEditorSessionId === savedEditorSessionId && currentCharId === savedCharId && latestMapEditSeq > savedEditSeq) || draftRes.preservedNewer;
+
+      const toConfirm = [...appliedIds, ...alreadyIds].map(id => pendingIntervMap.get(id)).filter(Boolean);
+      try {
+        const cRes = await campApiRef.confirmarIntervencoesAplicadas(toConfirm, savedVersionId);
+        if (!isSessionCurrent(mySeq, myUid)) return;
+        intervencaoConfirmada = cRes.falhas.length === 0;
+      } catch (cErr) {
+        if (isSessionChangedError(cErr)) return;
+        intervencaoConfirmada = false;
+      }
+
+      if (msg.resumoCampanha) {
+        try {
+          const pRes = await campApiRef.atualizarProjecaoNasCampanhas(savedCharId, msg.resumoCampanha);
+          if (!isSessionCurrent(mySeq, myUid)) return;
+          projecaoSincronizada = pRes.falhas === 0;
+        } catch (pErr) {
+          if (isSessionChangedError(pErr)) return;
+          projecaoSincronizada = false;
+        }
+      } else {
+        projecaoSincronizada = true;
+      }
+
+      if (Boolean(frame && currentEditorSessionId === savedEditorSessionId && currentCharId === savedCharId)) {
+        let statusTxt;
+        if (hasPosterior) {
+          mapDirty = true;
+          setSaveBadge('● Alterações pendentes', 'dirty');
+          statusTxt = 'Intervenção salva, mas existem alterações mais recentes neste aparelho.';
+        } else if (!intervencaoConfirmada) {
+          mapDirty = false;
+          setSaveBadge('✓ Ficha salva (sync pendente)', 'dirty');
+          statusTxt = 'Ficha salva com a intervenção; confirmação na campanha será reconciliada na próxima abertura.';
+        } else if (!projecaoSincronizada) {
+          mapDirty = false;
+          setSaveBadge('✓ Confirmada (Mesa pendente)', 'dirty');
+          statusTxt = 'Intervenção confirmada na sua ficha; atualização do resumo na Mesa pendente de sincronização.';
+        } else {
+          mapDirty = false;
+          setSaveBadge('✓ Intervenção confirmada', 'ok');
+          statusTxt = `Intervenção da campanha incorporada e confirmada (${appliedIds.length}).`;
+        }
+        setSessionStatus(statusTxt);
+        sendToMap({
+          tipo: 'online:intervencoes_confirmadas',
+          reqId: reqIdCopy,
+          savedEditSeq,
+          fichaSalva,
+          intervencaoConfirmada,
+          projecaoSincronizada,
+          haAlteracoesPosteriores: hasPosterior,
+          mensagem: statusTxt
+        });
+      }
+      refreshLibrary().catch(() => {});
+    } catch (err) {
+      if (!isSessionCurrent(mySeq, myUid) || isSessionChangedError(err)) return;
+      if (Boolean(frame && currentEditorSessionId === savedEditorSessionId && currentCharId === savedCharId)) {
+        mapDirty = true;
+        setSaveBadge('● Salvar para confirmar', 'dirty');
+        setSessionStatus('Intervenção aplicada na tela — clique em Salvar na minha conta para confirmar.');
+      }
+    } finally {
+      if (isSessionCurrent(mySeq, myUid)) {
+        busySave = false;
+        if (activeSaveReqId === reqIdCopy) activeSaveReqId = null;
+        syncSaveButtonState();
+      }
+    }
+    return;
+  }
   if (msg.tipo === 'online:carregada') {
     if (msg.ok) {
       if(autoLink){autoLink=false;setTimeout(pedirLink,50)}
+      setTimeout(verificarIntervencoesDaFichaAberta, 120);
       currentCharId = msg.personagemId || currentCharId;
       if (typeof msg.editSeq === 'number' && msg.editSeq > latestMapEditSeq) latestMapEditSeq = msg.editSeq;
       if (typeof msg.dirty === 'boolean') mapDirty = msg.dirty;
@@ -696,6 +928,13 @@ window.addEventListener('message', async (ev) => {
         currentLoadedVersionId = res.versaoId || currentLoadedVersionId;
       }
       if (res.storageMode) currentStorageMode = res.storageMode;
+      if (mesaFeatureEnabled && activeCampApi && msg.resumoCampanha && savedCharId) {
+        activeCampApi.atualizarProjecaoNasCampanhas(savedCharId, msg.resumoCampanha).catch(() => {});
+      }
+      if (mesaFeatureEnabled && activeCampApi && pendingIntervMap.size && savedCharId === currentCharId) {
+        const arrConf = [...pendingIntervMap.values()].filter(x => x && x.personagemId === savedCharId);
+        if (arrConf.length) activeCampApi.confirmarIntervencoesAplicadas(arrConf, res.versaoId || '').catch(() => {});
+      }
 
       // Controle de revisao atomico: exclui rascunho local APENAS se for desta revisao ou anterior (mesma transacao IDB)
       const hasNewerInThisTabBeforeTx = Boolean(stillSameIframe && latestMapEditSeq > savedEditSeq);
@@ -1158,7 +1397,7 @@ async function openHistoryModal(charItem) {
           const { packet } = await opSess.loadVersion(charItem.personagemId, v.versaoId);
           if (!isSessionCurrent(opSeq, opUid)) { closeHistoryModalIfOpen(); return; }
           dlg.close();
-          openSheet(packet, { recordId: charItem.personagemId, versaoBaseId: v.versaoId, modoAventura: false });
+          openSheet(packet, { recordId: charItem.personagemId, versaoBaseId: v.versaoId, versaoHistorica: v.versaoId !== charItem.ultimaVersaoId, modoAventura: false });
         } catch (err) {
           if (!isSessionCurrent(opSeq, opUid) || isSessionChangedError(err)) return;
           showBanner((err && err.message) || 'Não foi possível abrir esta versão.', 'err');
@@ -1305,7 +1544,8 @@ refreshDraftsAndHome();
 
 import('./config.js').then(async ({ config }) => {
   if (!config) return;
-  const { connect } = await import('./cloud.js?v=0351');
+  mesaFeatureEnabled = config.mesaAtiva !== false;
+  const { connect } = await import('./cloud.js?v=040r2');
   await connect(config, {
     onInitAuthUI: ({ isFinishingLink, googleEnabled, sendEmailLink, signInGoogle, signOut, useSessionOnly }) => {
       sessionOnly=useSessionOnly;
@@ -1431,8 +1671,29 @@ import('./config.js').then(async ({ config }) => {
       syncSaveButtonState();
       pushOnlineStateToMap();
 
-      if (!sess) { refreshDraftsAndHome(); return; }
-      if (!sess.verified) { showBanner('Confirme seu e-mail para acessar suas personagens salvas.'); return; }
+      activeRole = { professorMestre: false, mestrinho: false, ativo: false, nomePublico: '' };
+      activeCampApi = null;
+      pendingIntervMap.clear();
+      pendingIntervReqId = '';
+      if ($('envNav')) $('envNav').hidden = !(mesaFeatureEnabled && sess && sess.verified);
+      if ($('navMesa')) $('navMesa').hidden = true;
+      if ($('mesaModal') && $('mesaModal').open) try { $('mesaModal').close(); } catch {}
+      if (!sess) { setActiveEnv('personagens'); refreshDraftsAndHome(); return; }
+      if (!sess.verified) { setActiveEnv('personagens'); showBanner('Confirme seu e-mail para acessar suas personagens salvas.'); return; }
+      if (mesaFeatureEnabled) {
+        activeCampApi = createCampanhasApi(sess);
+        const roleSeq = sessionSeq, roleUid = getSessionUid(sess);
+        sess.consultarPapelUsuario().then((r) => {
+          if (!isSessionCurrent(roleSeq, roleUid)) return;
+          activeRole = r;
+          if ($('navMesa')) $('navMesa').hidden = !Boolean(r && r.professorMestre);
+          if (location.hash === '#mesa' && r && r.professorMestre) setActiveEnv('mesa');
+        }).catch(() => {});
+        if (location.hash === '#campanhas') setActiveEnv('campanhas');
+        else setActiveEnv('personagens');
+      } else {
+        setActiveEnv('personagens');
+      }
       refreshLibrary();
     }
   });

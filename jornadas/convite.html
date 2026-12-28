@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Convite de Campanha • Redondeta</title>
+<link rel="stylesheet" href="campanhas.css?v=040r2">
+<style>
+[hidden]{display:none!important}
+*{box-sizing:border-box}
+:root{
+  --bg:#efe8d7;--paper:#fffcf3;--paper-alt:#f6efde;--ink:#183c38;--ink-soft:#4a5d58;
+  --theme:#155550;--theme-dark:#0f3f3b;--gold:#c89c49;--line:#c7b994;
+  --danger:#a12822;--danger-bg:#fdeceb;--ok:#1e6a4f;--ok-bg:#e5f3ec;--warn:#8a5210;--warn-bg:#fdf0d5;
+}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+main{max-width:720px;margin:0 auto;padding:max(20px,env(safe-area-inset-top)) 16px max(36px,env(safe-area-inset-bottom))}
+h1,h2{font-family:Georgia,'Times New Roman',serif;font-weight:400;margin:0 0 10px}
+section{background:var(--paper);border:1.5px solid var(--line);border-top:5px solid var(--gold);border-radius:14px;padding:20px;margin:14px 0}
+button,input,select,.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:10px 14px;font:inherit;border-radius:10px;border:1px solid #bca97f;min-height:42px;max-width:100%}
+button,.btn{cursor:pointer;background:#f8efd9;color:var(--ink);font-weight:600;text-decoration:none}
+button:disabled{opacity:.55;cursor:wait}
+.primary{background:var(--theme);border-color:var(--theme);color:#fff}
+.cover{width:100%;max-height:220px;object-fit:cover;border-radius:10px;border:1px solid var(--line);margin-bottom:12px;display:block}
+.consent{background:var(--paper-alt);border:1.5px solid var(--theme);border-radius:10px;padding:12px;margin:12px 0;font-size:14px}
+.consent label{display:flex;align-items:flex-start;gap:10px;cursor:pointer;font-weight:600}
+.consent input{width:20px;height:20px;min-height:0;flex:none;margin-top:2px}
+.msg{padding:11px 13px;border-radius:10px;margin:10px 0;font-weight:600}
+.msg.ok{background:var(--ok-bg);color:var(--ok);border:1px solid #98cfb8}
+.msg.err{background:var(--danger-bg);color:var(--danger);border:1px solid #df8a84}
+.form-stack{display:grid;gap:10px;margin-top:10px}
+.form-stack label{display:grid;gap:4px;font-weight:600;font-size:14px}
+.form-stack input,.form-stack select{width:100%;background:#fff;font-size:16px}
+.actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+</style>
+</head>
+<body>
+<main>
+  <p style="margin:0 0 10px"><a href="./" style="text-decoration:none;font-weight:700;color:var(--ink)">✧ REDONDETA · Minhas Jornadas</a></p>
+  <div id="statusMsg" class="msg" hidden role="status" aria-live="polite"></div>
+
+  <section id="inviteCard"><p>Verificando convite…</p></section>
+
+  <section id="authStep" hidden>
+    <h2>Entrar para participar desta campanha</h2>
+    <p>Entre com a mesma conta que utiliza em Minhas Jornadas. Após confirmar o acesso, você retornará automaticamente para concluir sua inscrição.</p>
+    <label style="display:flex;align-items:center;gap:8px;margin-bottom:14px;cursor:pointer">
+      <input style="width:20px;height:20px;min-height:0" type="checkbox" id="remember"> Manter minha conta conectada neste aparelho pessoal
+    </label>
+    <div class="actions" style="margin-top:0;margin-bottom:12px">
+      <button type="button" class="primary" id="googleBtn">Entrar com Google</button>
+    </div>
+    <p id="linkHint" style="margin:6px 0">Ou receba um link por e-mail. Abra o link neste navegador e continue na aba que ele abrir.</p>
+    <form id="loginForm" class="form-stack">
+      <label>Seu e-mail<input type="email" id="emailInp" required autocomplete="email" placeholder="seu@email.com"></label>
+      <div class="actions"><button type="submit" class="primary" id="emailBtn">Receber link de acesso</button></div>
+    </form>
+    <p style="font-size:13px;color:var(--ink-soft);margin:8px 0 0">O envio de links tem limite diário. Se já pediu um, confira a caixa de entrada e o spam.</p>
+  </section>
+
+  <section id="joinStep" hidden>
+    <h2>Escolher personagem e confirmar participação</h2>
+    <form id="joinForm" class="form-stack">
+      <label>Como o Professor-Mestre deve identificar você na Mesa (nome público ou apelido) *
+        <input type="text" id="nomePublico" required maxlength="80" placeholder="Ex.: Bia ou L.B.P.">
+      </label>
+      <label>Personagem para vincular *
+        <select id="charSelect" required></select>
+      </label>
+      <div class="actions" id="altCreateActions">
+        <a class="btn" id="btnCriarNova" href="./">🪶 Criar nova personagem em branco</a>
+        <a class="btn" id="btnTriagem" href="https://script.google.com/macros/s/AKfycbzYtbo6ilhUrM8W7Xmzl-Y6MjLy0e2qKe9nLGZXBUdfSq-yhev_Ix53njVDML6yEJpR/exec" target="_blank" rel="noopener noreferrer">🧭 Iniciar pela Triagem</a>
+      </div>
+      <div class="consent">
+        <label>
+          <input type="checkbox" id="consentCheck" required>
+          <span>Ao participar desta campanha, você permite que o Professor-Mestre acompanhe as informações da sua personagem necessárias à aventura, registre acontecimentos e proponha alterações relacionadas à campanha. Seu perfil civil, e-mail e diário privado permanecem protegidos.</span>
+        </label>
+      </div>
+      <div class="actions">
+        <button type="submit" class="primary" id="confirmJoinBtn">✓ Confirmar participação</button>
+        <a class="btn" href="./">Cancelar</a>
+      </div>
+    </form>
+  </section>
+</main>
+<script type="module" src="convite.js?v=040r2"></script>
+</body>
+</html>

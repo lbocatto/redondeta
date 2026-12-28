@@ -1,0 +1,501 @@
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{database}/documents {
+  match /jornadas/{uid}/versoes/{version} {
+   function owner(){return request.auth != null && request.auth.uid == uid && request.auth.token.email_verified == true;}
+   allow read: if owner();
+   allow delete: if owner();
+   allow create: if owner() && request.resource.data.keys().hasOnly(['nome','data','partes']) && request.resource.data.nome is string && request.resource.data.nome.size() <= 120 && request.resource.data.data == request.time && request.resource.data.partes is int && request.resource.data.partes >= 1 && request.resource.data.partes <= 12;
+   match /partes/{part} {
+    allow delete: if owner() && !existsAfter(/databases/$(database)/documents/jornadas/$(uid)/versoes/$(version));
+    allow read: if owner();
+    allow create: if owner() && part.matches('^([0-9]|1[01])$') && request.resource.data.keys().hasOnly(['texto']) && request.resource.data.texto is string && request.resource.data.texto.size() <= 180000 && getAfter(/databases/$(database)/documents/jornadas/$(uid)/versoes/$(version)).data.data == request.time;
+   }
+  }
+  match /jornadas/{uid} {
+   function mine(){return request.auth != null && request.auth.uid == uid && request.auth.token.email_verified == true;}
+   function partOK(){return request.resource.data.keys().hasOnly(['texto']) && request.resource.data.texto is string && request.resource.data.texto.size() <= 180000;}
+   match /personagens/{cid} {
+    function ver(id){return /databases/$(database)/documents/jornadas/$(uid)/personagens/$(cid)/versoes/$(id);}
+    function card(d){return d.personagemId == cid && cid.matches('^[a-zA-Z0-9_-]{8,64}$') && d.nome is string && d.nome.size() <= 120 && d.retratoThumb is string && d.retratoThumb.size() <= 28000 && d.arquivada is bool && d.totalVersoes is int && d.totalVersoes > 0 && d.atualizadoEm == request.time && d.ultimaVersaoId is string;}
+    function added(d,prev){let v=getAfter(ver(d.ultimaVersaoId)).data;return v.data==request.time && v.versaoAnteriorId==prev && v.numero==d.totalVersoes;}
+    allow read: if mine();
+    allow create: if mine() && card(request.resource.data) && request.resource.data.criadoEm==request.time && request.resource.data.totalVersoes==1 && added(request.resource.data,'');
+    allow update: if mine() && card(request.resource.data) && request.resource.data.criadoEm==resource.data.criadoEm && (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['arquivada','atualizadoEm']) || (request.resource.data.totalVersoes==resource.data.totalVersoes+1 && added(request.resource.data,resource.data.ultimaVersaoId)) || (request.resource.data.totalVersoes==resource.data.totalVersoes-1 && existsAfter(ver(request.resource.data.ultimaVersaoId))));
+    allow delete: if mine() && resource.data.totalVersoes==1 && !existsAfter(ver(resource.data.ultimaVersaoId));
+    match /versoes/{vid} {
+     function parent(){return /databases/$(database)/documents/jornadas/$(uid)/personagens/$(cid);}
+     function version(d){let p=getAfter(parent()).data;return d.personagemId==cid && d.versaoId==vid && d.data==request.time && d.partes is int && d.partes>=1 && d.partes<=20 && d.sha256.matches('^[0-9a-f]{64}$') && d.numero==p.totalVersoes && p.ultimaVersaoId==vid && p.atualizadoEm==request.time && ((!exists(parent()) && d.numero==1 && d.versaoAnteriorId=='') || (exists(parent()) && d.numero==get(parent()).data.totalVersoes+1 && d.versaoAnteriorId==get(parent()).data.ultimaVersaoId));}
+     allow read: if mine();
+     allow create: if mine() && version(request.resource.data);
+     allow delete: if mine() && (!existsAfter(parent()) || (getAfter(parent()).data.ultimaVersaoId!=vid && getAfter(parent()).data.totalVersoes==get(parent()).data.totalVersoes-1));
+     match /partes/{part} {
+      allow read: if mine();
+      allow create: if mine() && partOK() && part.matches('^([0-9]|1[0-9])$') && getAfter(ver(vid)).data.data==request.time && int(part)<getAfter(ver(vid)).data.partes;
+      allow delete: if mine() && !existsAfter(ver(vid));
+     }
+    }
+   }
+   match /midias/{hash} {
+    allow read: if mine();
+    allow create: if mine() && hash.matches('^[0-9a-f]{64}$') && request.resource.data.criadoEm==request.time && request.resource.data.mime.matches('^image/[a-z0-9.+-]{1,32}$') && request.resource.data.partes is int && request.resource.data.partes>=1 && request.resource.data.partes<=6;
+    match /partes/{part} {
+     function media(){return getAfter(/databases/$(database)/documents/jornadas/$(uid)/midias/$(hash)).data;}
+     allow read: if mine();
+     allow create: if mine() && partOK() && part.matches('^[0-5]$') && media().criadoEm==request.time && int(part)<media().partes;
+    }
+   }
+  }
+  function titular35(u){return request.auth!=null && request.auth.uid==u && request.auth.token.email_verified==true;}
+  match /jornadas/{u}/links/{c} {
+   allow get,delete: if titular35(u);
+   allow create,update: if titular35(u) && request.resource.data.keys().hasOnly(['token','opcoes']) && request.resource.data.token.matches('^[a-f0-9]{48}$') && request.resource.data.opcoes is list && request.resource.data.opcoes.hasOnly(['ficha','bolsa','percurso','diario','retrato']) && getAfter(/databases/$(database)/documents/donosLeitura/$(request.resource.data.token)).data=={'uid':u,'cid':c};
+  }
+  match /donosLeitura/{t} {
+   allow create: if t.matches('^[a-f0-9]{48}$') && titular35(request.resource.data.uid) && request.resource.data.keys().hasOnly(['uid','cid']) && request.resource.data.cid is string && getAfter(/databases/$(database)/documents/jornadas/$(request.auth.uid)/links/$(request.resource.data.cid)).data.token==t;
+  }
+  match /leituras/{t} {
+   function dono35(){return get(/databases/$(database)/documents/donosLeitura/$(t)).data;}
+   function atual35(d){return get(/databases/$(database)/documents/jornadas/$(d.uid)/links/$(d.cid)).data.token==t && get(/databases/$(database)/documents/jornadas/$(d.uid)/personagens/$(d.cid)).data.ultimaVersaoId==resource.data.version;}
+   function publicar35(d){return titular35(d.uid) && getAfter(/databases/$(database)/documents/jornadas/$(d.uid)/links/$(d.cid)).data.token==t && getAfter(/databases/$(database)/documents/jornadas/$(d.uid)/personagens/$(d.cid)).data.ultimaVersaoId==request.resource.data.version;}
+   allow get: if t.matches('^[a-f0-9]{48}$') && atual35(dono35());
+   allow create,update: if request.resource.data.keys().hasOnly(['texto','version']) && request.resource.data.texto is string && request.resource.data.texto.size()<=800000 && publicar35(getAfter(/databases/$(database)/documents/donosLeitura/$(t)).data);
+   allow delete: if titular35(dono35().uid);
+  }
+
+  // ===========================================================================
+  // ACRESCIMOS v0.4.0-r2 — MESA DO PROFESSOR-MESTRE, INTEGRIDADE DE INSCRICOES
+  // E SEPARACAO DE PERMISSOES PEDAGOGICAS
+  // ===========================================================================
+  function authVerificado() {
+    return request.auth != null && request.auth.token.email_verified == true;
+  }
+  function strMax(v, n) { return v is string && v.size() <= n; }
+  function idValido40(v) { return v is string && v.matches('^[a-zA-Z0-9_-]{6,64}$'); }
+  function isProfessorMestre() {
+    return authVerificado()
+      && exists(/databases/$(database)/documents/papeis/$(request.auth.uid))
+      && get(/databases/$(database)/documents/papeis/$(request.auth.uid)).data.ativo == true
+      && get(/databases/$(database)/documents/papeis/$(request.auth.uid)).data.professorMestre == true;
+  }
+  function campPath(cid) { return /databases/$(database)/documents/campanhas/$(cid); }
+  function partPath(cid, uid) { return /databases/$(database)/documents/campanhas/$(cid)/participantes/$(uid); }
+  function charOwnPath(uid, charId) { return /databases/$(database)/documents/jornadas/$(uid)/personagens/$(charId); }
+  function isProfessorDaCampanha(cid) {
+    return authVerificado() && exists(campPath(cid)) && get(campPath(cid)).data.professorUid == request.auth.uid;
+  }
+  function isProfessorDaCampanhaApos(cid) {
+    return authVerificado() && existsAfter(campPath(cid)) && getAfter(campPath(cid)).data.professorUid == request.auth.uid;
+  }
+  function isParticipanteComAcesso(cid) {
+    return authVerificado() && exists(partPath(cid, request.auth.uid)) && get(partPath(cid, request.auth.uid)).data.estado in ['solicitada', 'aprovada', 'ativa'];
+  }
+  function isParticipanteAtivo(cid) {
+    return authVerificado() && exists(partPath(cid, request.auth.uid)) && get(partPath(cid, request.auth.uid)).data.estado in ['aprovada', 'ativa'];
+  }
+  function conviteValidoParaEntrada(token, cid) {
+    let inv = get(/databases/$(database)/documents/convites/$(token)).data;
+    return token is string && token.matches('^[a-f0-9]{48}$')
+      && exists(/databases/$(database)/documents/convites/$(token))
+      && inv.campanhaId == cid && inv.ativo == true
+      && (inv.expiraEm == null || inv.expiraEm > request.time)
+      && (inv.usosMaximos == 0 || inv.usosAtuais < inv.usosMaximos);
+  }
+
+  // 1. PAPEIS ADMINISTRATIVOS (exclusivo Console Firebase / Admin SDK)
+  match /papeis/{uid} {
+    allow get: if titular35(uid);
+    allow list, create, update, delete: if false;
+  }
+
+  // 2. INDICE PRIVADO DE CAMPANHAS DO TITULAR (inclui vinculos proprios sem ler colecao de terceiros)
+  match /jornadas/{uid}/campanhas/{cid} {
+    allow read: if titular35(uid);
+    allow create, update: if titular35(uid)
+      && idValido40(cid)
+      && request.resource.data.keys().hasOnly([
+        'campanhaId', 'nome', 'professorNome', 'estadoCampanha', 'estadoParticipacao',
+        'velocidade', 'capaThumb', 'vinculos', 'atualizadoEm'
+      ])
+      && request.resource.data.campanhaId == cid
+      && strMax(request.resource.data.nome, 120)
+      && strMax(request.resource.data.professorNome, 80)
+      && strMax(request.resource.data.estadoCampanha, 32)
+      && request.resource.data.estadoParticipacao in ['solicitada', 'aprovada', 'ativa', 'afastada', 'encerrada', 'recusada']
+      && request.resource.data.velocidade is int && request.resource.data.velocidade >= 0 && request.resource.data.velocidade <= 5
+      && strMax(request.resource.data.capaThumb, 28000)
+      && (!('vinculos' in request.resource.data) || (request.resource.data.vinculos is list && request.resource.data.vinculos.size() <= 5))
+      && request.resource.data.atualizadoEm == request.time
+      && (existsAfter(partPath(cid, uid)) || isProfessorDaCampanha(cid));
+    allow delete: if titular35(uid);
+  }
+
+  // 3. CONVITES POR TOKEN ALEATORIO DE ALTA ENTROPIA (48 hex chars; nunca allow list publico)
+  match /convites/{token} {
+    allow get: if token.matches('^[a-f0-9]{48}$')
+      && resource != null
+      && ((resource.data.ativo == true && (resource.data.expiraEm == null || resource.data.expiraEm > request.time))
+        || (authVerificado() && resource.data.professorUid == request.auth.uid));
+    allow list: if authVerificado() && resource.data.professorUid == request.auth.uid;
+
+    allow create: if isProfessorMestre()
+      && token.matches('^[a-f0-9]{48}$')
+      && request.resource.data.keys().hasOnly([
+        'token', 'campanhaId', 'professorUid', 'professorNome', 'nomeCampanha',
+        'descricaoCampanha', 'orientacoes', 'capaThumb', 'requerAprovacao',
+        'velocidade', 'nivelInicial', 'permiteNovas', 'permiteExistentes',
+        'maxPersonagensPorParticipante',
+        'ativo', 'usosMaximos', 'usosAtuais', 'criadoEm', 'expiraEm'
+      ])
+      && request.resource.data.token == token
+      && idValido40(request.resource.data.campanhaId)
+      && request.resource.data.professorUid == request.auth.uid
+      && isProfessorDaCampanha(request.resource.data.campanhaId)
+      && strMax(request.resource.data.professorNome, 80)
+      && strMax(request.resource.data.nomeCampanha, 120)
+      && strMax(request.resource.data.descricaoCampanha, 600)
+      && strMax(request.resource.data.orientacoes, 600)
+      && strMax(request.resource.data.capaThumb, 28000)
+      && request.resource.data.requerAprovacao is bool
+      && request.resource.data.velocidade is int && request.resource.data.velocidade >= 0 && request.resource.data.velocidade <= 5
+      && request.resource.data.nivelInicial is int && request.resource.data.nivelInicial >= 0 && request.resource.data.nivelInicial <= 20
+      && request.resource.data.permiteNovas is bool
+      && request.resource.data.permiteExistentes is bool
+      && request.resource.data.maxPersonagensPorParticipante is int && request.resource.data.maxPersonagensPorParticipante >= 1 && request.resource.data.maxPersonagensPorParticipante <= 5
+      && request.resource.data.ativo == true
+      && request.resource.data.usosMaximos is int && request.resource.data.usosMaximos >= 0 && request.resource.data.usosMaximos <= 500
+      && request.resource.data.usosAtuais == 0
+      && request.resource.data.criadoEm == request.time
+      && (request.resource.data.expiraEm == null || request.resource.data.expiraEm is timestamp);
+
+    allow update: if (
+      authVerificado()
+      && resource.data.professorUid == request.auth.uid
+      && request.resource.data.professorUid == resource.data.professorUid
+      && request.resource.data.campanhaId == resource.data.campanhaId
+      && request.resource.data.token == resource.data.token
+      && request.resource.data.criadoEm == resource.data.criadoEm
+    ) || (
+      authVerificado()
+      && resource.data.ativo == true
+      && (resource.data.expiraEm == null || resource.data.expiraEm > request.time)
+      && (resource.data.usosMaximos == 0 || resource.data.usosAtuais < resource.data.usosMaximos)
+      && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['usosAtuais'])
+      && request.resource.data.usosAtuais == resource.data.usosAtuais + 1
+      && !exists(partPath(resource.data.campanhaId, request.auth.uid))
+      && getAfter(partPath(resource.data.campanhaId, request.auth.uid)).data.conviteToken == token
+    );
+
+    allow delete: if false;
+  }
+
+  // 4. CAMPANHAS E SUBCOLECOES
+  match /campanhas/{cid} {
+    function campanhaValida(d) {
+      return d.keys().hasOnly([
+        'campanhaId', 'nome', 'capaThumb', 'descricao', 'contextoNarrativo',
+        'professorUid', 'professorNome', 'dataInicio', 'dataEncerramento',
+        'velocidade', 'nivelInicial', 'regrasEspecificas',
+        'limiteParticipantes', 'maxPersonagensPorParticipante',
+        'permiteNovas', 'permiteExistentes', 'requerAprovacao',
+        'estado', 'totalParticipantes', 'sessaoAtivaId', 'sessaoAtivaTitulo',
+        'criadoEm', 'atualizadoEm'
+      ])
+      && d.campanhaId == cid && idValido40(cid)
+      && strMax(d.nome, 120) && d.nome.size() >= 1
+      && strMax(d.capaThumb, 28000) && strMax(d.descricao, 600) && strMax(d.contextoNarrativo, 2500)
+      && strMax(d.professorNome, 80) && d.professorNome.size() >= 1
+      && strMax(d.dataInicio, 20) && strMax(d.dataEncerramento, 20)
+      && d.velocidade is int && d.velocidade >= 0 && d.velocidade <= 5
+      && d.nivelInicial is int && d.nivelInicial >= 0 && d.nivelInicial <= 20
+      && strMax(d.regrasEspecificas, 2000)
+      && d.limiteParticipantes is int && d.limiteParticipantes >= 0 && d.limiteParticipantes <= 200
+      && d.maxPersonagensPorParticipante is int && d.maxPersonagensPorParticipante >= 1 && d.maxPersonagensPorParticipante <= 5
+      && d.permiteNovas is bool && d.permiteExistentes is bool && d.requerAprovacao is bool
+      && d.estado in ['em_preparacao', 'aberta_inscricoes', 'em_andamento', 'pausada', 'encerrada', 'arquivada']
+      && d.totalParticipantes is int && d.totalParticipantes >= 0 && d.totalParticipantes <= 200
+      && strMax(d.sessaoAtivaId, 64) && strMax(d.sessaoAtivaTitulo, 120)
+      && d.atualizadoEm == request.time;
+    }
+
+    allow get: if authVerificado() && (resource.data.professorUid == request.auth.uid || isParticipanteComAcesso(cid));
+    allow list: if authVerificado() && resource.data.professorUid == request.auth.uid;
+
+    allow create: if isProfessorMestre()
+      && campanhaValida(request.resource.data)
+      && request.resource.data.professorUid == request.auth.uid
+      && request.resource.data.totalParticipantes == 0
+      && request.resource.data.criadoEm == request.time;
+
+    // 3 ramos estritos:
+    //  (1) Professor-Mestre dono edita campanha ou ajusta ocupacao;
+    //  (2) Novo participante entrando por convite valido incrementa totalParticipantes +1 (respeitando limite);
+    //  (3) Participante saindo voluntariamente decrementa totalParticipantes -1 (liberando a vaga atomicamente).
+    allow update: if (
+      authVerificado()
+      && resource.data.professorUid == request.auth.uid
+      && campanhaValida(request.resource.data)
+      && request.resource.data.professorUid == resource.data.professorUid
+      && request.resource.data.criadoEm == resource.data.criadoEm
+    ) || (
+      authVerificado()
+      && resource.data.estado in ['aberta_inscricoes', 'em_andamento']
+      && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['totalParticipantes', 'atualizadoEm'])
+      && request.resource.data.atualizadoEm == request.time
+      && request.resource.data.totalParticipantes == resource.data.totalParticipantes + 1
+      && (resource.data.limiteParticipantes == 0 || resource.data.totalParticipantes < resource.data.limiteParticipantes)
+      && !exists(partPath(cid, request.auth.uid))
+      && existsAfter(partPath(cid, request.auth.uid))
+      && conviteValidoParaEntrada(getAfter(partPath(cid, request.auth.uid)).data.conviteToken, cid)
+    ) || (
+      authVerificado()
+      && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['totalParticipantes', 'atualizadoEm'])
+      && request.resource.data.atualizadoEm == request.time
+      && resource.data.totalParticipantes > 0
+      && request.resource.data.totalParticipantes == resource.data.totalParticipantes - 1
+      && exists(partPath(cid, request.auth.uid))
+      && get(partPath(cid, request.auth.uid)).data.estado in ['solicitada', 'aprovada', 'ativa']
+      && getAfter(partPath(cid, request.auth.uid)).data.estado == 'afastada'
+    );
+
+    allow delete: if false;
+
+    // 4.1 PARTICIPANTES DA CAMPANHA (titular35(pid) em primeiro lugar -> zero leitura extra de regra no tx.get(pRef))
+    match /participantes/{pid} {
+      allow read: if titular35(pid) || isProfessorDaCampanha(cid);
+
+      allow create: if titular35(pid)
+        && request.resource.data.keys().hasOnly([
+          'uid', 'nomePublico', 'estado', 'papel', 'consentimentoEm',
+          'conviteToken', 'personagensIds', 'personagensVinculadas', 'entrouEm', 'atualizadoEm'
+        ])
+        && request.resource.data.uid == pid
+        && strMax(request.resource.data.nomePublico, 80) && request.resource.data.nomePublico.size() >= 1
+        && request.resource.data.papel == 'aluno_heroi'
+        && request.resource.data.personagensIds is list
+        && request.resource.data.personagensIds.size() == 1
+        && request.resource.data.personagensVinculadas == 1
+        && request.resource.data.consentimentoEm == request.time
+        && request.resource.data.entrouEm == request.time
+        && request.resource.data.atualizadoEm == request.time
+        && conviteValidoParaEntrada(request.resource.data.conviteToken, cid)
+        && getAfter(campPath(cid)).data.totalParticipantes == get(campPath(cid)).data.totalParticipantes + 1
+        && getAfter(/databases/$(database)/documents/convites/$(request.resource.data.conviteToken)).data.usosAtuais == get(/databases/$(database)/documents/convites/$(request.resource.data.conviteToken)).data.usosAtuais + 1
+        && ((get(campPath(cid)).data.requerAprovacao == true && request.resource.data.estado == 'solicitada')
+          || (get(campPath(cid)).data.requerAprovacao == false && request.resource.data.estado == 'ativa'));
+
+      allow update: if (
+        isProfessorDaCampanha(cid)
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.entrouEm == resource.data.entrouEm
+        && request.resource.data.estado in ['solicitada', 'aprovada', 'ativa', 'afastada', 'encerrada', 'recusada']
+        && request.resource.data.papel in ['aluno_heroi', 'mestrinho']
+        && request.resource.data.atualizadoEm == request.time
+      ) || (
+        titular35(pid)
+        && resource.data.estado in ['solicitada', 'aprovada', 'ativa']
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.papel == resource.data.papel
+        && request.resource.data.entrouEm == resource.data.entrouEm
+        && request.resource.data.atualizadoEm == request.time
+        && ((request.resource.data.diff(resource.data).affectedKeys().hasOnly(['estado', 'atualizadoEm'])
+              && request.resource.data.estado == 'afastada'
+              && getAfter(campPath(cid)).data.totalParticipantes == get(campPath(cid)).data.totalParticipantes - 1)
+          || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nomePublico', 'personagensIds', 'personagensVinculadas', 'atualizadoEm'])
+              && strMax(request.resource.data.nomePublico, 80)
+              && request.resource.data.personagensIds is list
+              && request.resource.data.personagensIds.size() == request.resource.data.personagensVinculadas
+              && request.resource.data.personagensIds.hasAll(resource.data.personagensIds)
+              && request.resource.data.personagensIds.toSet().size() == request.resource.data.personagensIds.size()
+              && request.resource.data.personagensVinculadas == resource.data.personagensVinculadas + 1
+              && request.resource.data.personagensVinculadas <= get(campPath(cid)).data.maxPersonagensPorParticipante))
+      );
+
+      allow delete: if false;
+    }
+
+    // 4.2 PROJECOES AUTORIZADAS DE PERSONAGENS NA CAMPANHA
+    // Regra de leitura estrita e null-safe (nunca flexibilizada!).
+    // Regra de criacao exige: titularidade real em jornadas/{uid}/personagens/{charId} + vid SHA-256 + inclusao em personagensIds!
+    match /personagens/{vid} {
+      allow read: if isProfessorDaCampanha(cid)
+        || (authVerificado() && resource != null && resource.data.titularUid == request.auth.uid)
+        || (isParticipanteAtivo(cid) && resource != null && (resource.data.visivelNaCampanha == true
+            || (resource.data.visibilidade == 'selecionados' && request.auth.uid in resource.data.participantesSelecionados)));
+
+      allow create: if authVerificado()
+        && idValido40(vid)
+        && request.resource.data.keys().hasOnly([
+          'vinculoId', 'campanhaId', 'personagemId', 'titularUid', 'nomePublicoJogador',
+          'origem', 'papelNarrativo', 'visibilidade', 'visivelNaCampanha', 'participantesSelecionados',
+          'estado', 'consentimentoEm', 'projecao', 'atualizadoEm'
+        ])
+        && request.resource.data.vinculoId == vid && request.resource.data.campanhaId == cid
+        && idValido40(request.resource.data.personagemId) && request.resource.data.titularUid == request.auth.uid
+        && exists(charOwnPath(request.auth.uid, request.resource.data.personagemId))
+        && strMax(request.resource.data.nomePublicoJogador, 80) && request.resource.data.projecao is map
+        && request.resource.data.consentimentoEm == request.time && request.resource.data.atualizadoEm == request.time
+        && ((request.resource.data.origem == 'aluno_heroi'
+            && vid.matches('^v_[a-f0-9]{48}$')
+            && existsAfter(partPath(cid, request.auth.uid))
+            && getAfter(partPath(cid, request.auth.uid)).data.estado in ['solicitada', 'aprovada', 'ativa']
+            && request.resource.data.personagemId in getAfter(partPath(cid, request.auth.uid)).data.personagensIds
+            && request.resource.data.estado == getAfter(partPath(cid, request.auth.uid)).data.estado
+            && request.resource.data.visivelNaCampanha == false
+            && request.resource.data.visibilidade == 'professor')
+          || (request.resource.data.origem == 'biblioteca_professor'
+            && isProfessorDaCampanha(cid)
+            && request.resource.data.visibilidade in ['oculta', 'revelada', 'selecionados', 'campanha']
+            && request.resource.data.estado == 'ativa'));
+
+      allow update: if (
+        authVerificado()
+        && resource.data.titularUid == request.auth.uid
+        && request.resource.data.vinculoId == resource.data.vinculoId
+        && request.resource.data.campanhaId == resource.data.campanhaId
+        && request.resource.data.titularUid == resource.data.titularUid
+        && request.resource.data.personagemId == resource.data.personagemId
+        && request.resource.data.atualizadoEm == request.time
+        && (isProfessorDaCampanha(cid)
+          || (request.resource.data.origem == 'aluno_heroi'
+            && request.resource.data.visivelNaCampanha == false
+            && request.resource.data.visibilidade == 'professor'
+            && resource.data.estado in ['solicitada', 'aprovada', 'ativa']
+            && (request.resource.data.estado == resource.data.estado || request.resource.data.estado == 'afastada')))
+      ) || (
+        isProfessorDaCampanha(cid)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['estado', 'atualizadoEm'])
+        && request.resource.data.estado in ['solicitada', 'aprovada', 'ativa', 'afastada', 'encerrada', 'recusada']
+        && request.resource.data.atualizadoEm == request.time
+      );
+
+      allow delete: if false;
+    }
+
+    // 4.3 INTERVENCOES DO PROFESSOR-MESTRE (somente professor + titular afetado; colegas NUNCA leem)
+    match /intervencoes/{eid} {
+      allow read: if isProfessorDaCampanha(cid) || (authVerificado() && resource != null && resource.data.titularUid == request.auth.uid);
+
+      allow create: if isProfessorDaCampanha(cid)
+        && idValido40(eid)
+        && request.resource.data.keys().hasOnly([
+          'eventoId', 'campanhaId', 'sessaoId', 'vinculoId', 'personagemId', 'titularUid',
+          'tipo', 'valor', 'motivo', 'titulo', 'descricao', 'subtipo', 'questId', 'modificadores',
+          'autorUid', 'autorNome', 'estado', 'criadoEm', 'aplicadoEm', 'aplicadoVersaoId'
+        ])
+        && request.resource.data.eventoId == eid && request.resource.data.campanhaId == cid
+        && request.resource.data.autorUid == request.auth.uid && strMax(request.resource.data.autorNome, 80)
+        && request.resource.data.tipo in ['conceder_exp', 'registrar_bonus', 'registrar_strike', 'aplicar_efeito', 'alterar_vida', 'alterar_foco', 'registrar_quest']
+        && strMax(request.resource.data.motivo, 240) && request.resource.data.motivo.size() >= 1
+        && request.resource.data.estado == 'pendente' && request.resource.data.criadoEm == request.time
+        && request.resource.data.aplicadoEm == null;
+
+      allow update: if (
+        authVerificado()
+        && resource.data.titularUid == request.auth.uid
+        && resource.data.estado == 'pendente'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['estado', 'aplicadoEm', 'aplicadoVersaoId'])
+        && request.resource.data.estado == 'aplicada'
+        && request.resource.data.aplicadoEm == request.time
+        && strMax(request.resource.data.aplicadoVersaoId, 64)
+      ) || (
+        isProfessorDaCampanha(cid)
+        && resource.data.estado == 'pendente'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['estado'])
+        && request.resource.data.estado == 'cancelada'
+      );
+
+      allow delete: if false;
+    }
+
+    // 4.4 SESSOES DE AVENTURA (apenas dados coletivos autorizados; notas privadas ficam em notasSessao/{sid})
+    match /sessoes/{sid} {
+      allow read: if isProfessorDaCampanha(cid) || isParticipanteAtivo(cid);
+      allow create, update: if isProfessorDaCampanha(cid)
+        && idValido40(sid)
+        && request.resource.data.keys().hasOnly([
+          'sessaoId', 'campanhaId', 'titulo', 'dataTexto', 'presentes', 'acontecimentos',
+          'estado', 'criadoEm', 'atualizadoEm'
+        ])
+        && request.resource.data.campanhaId == cid && request.resource.data.sessaoId == sid
+        && strMax(request.resource.data.titulo, 120) && request.resource.data.titulo.size() >= 1
+        && request.resource.data.estado in ['em_andamento', 'encerrada'] && request.resource.data.atualizadoEm == request.time;
+      allow delete: if false;
+    }
+
+    // 4.4b NOTAS PEDAGOGICAS PRIVADAS DE SESSAO (EXCLUSIVO Professor-Mestre)
+    match /notasSessao/{sid} {
+      allow read: if isProfessorDaCampanha(cid);
+      allow create, update: if isProfessorDaCampanha(cid)
+        && idValido40(sid)
+        && request.resource.data.keys().hasOnly(['sessaoId', 'campanhaId', 'observacoesPedagogicas', 'atualizadoEm'])
+        && request.resource.data.campanhaId == cid && request.resource.data.sessaoId == sid
+        && strMax(request.resource.data.observacoesPedagogicas, 2000)
+        && request.resource.data.atualizadoEm == request.time;
+      allow delete: if false;
+    }
+
+    // 4.5 QUESTS COLETIVAS (sem devolutiva individual; notas docentes em notasQuest/{qid} e devolutivas em quests/{qid}/devolutivas/{uid})
+    match /quests/{qid} {
+      allow read: if isProfessorDaCampanha(cid) || isParticipanteAtivo(cid);
+      allow create, update: if isProfessorDaCampanha(cid)
+        && idValido40(qid)
+        && request.resource.data.keys().hasOnly([
+          'questId', 'campanhaId', 'titulo', 'subtipo', 'descricao', 'objetivoAprendizagem',
+          'orientacoes', 'dataEntrega', 'expPrevista', 'criteriosAvaliacao', 'estado', 'atualizadoEm'
+        ])
+        && request.resource.data.campanhaId == cid && request.resource.data.questId == qid
+        && strMax(request.resource.data.titulo, 120) && request.resource.data.titulo.size() >= 1
+        && request.resource.data.estado in ['disponivel', 'em_andamento', 'entregue', 'em_revisao', 'concluida', 'exp_concedida']
+        && request.resource.data.atualizadoEm == request.time;
+      allow delete: if false;
+
+      // Devolutiva pedagogica INDIVIDUAL (somente Professor-Mestre e o aluno-heroi especifico)
+      match /devolutivas/{targetUid} {
+        allow read: if isProfessorDaCampanha(cid) || titular35(targetUid);
+        allow create, update: if isProfessorDaCampanha(cid)
+          && request.resource.data.keys().hasOnly(['questId', 'campanhaId', 'titularUid', 'devolutiva', 'estado', 'atualizadoEm'])
+          && request.resource.data.questId == qid && request.resource.data.campanhaId == cid
+          && request.resource.data.titularUid == targetUid
+          && strMax(request.resource.data.devolutiva, 1200)
+          && request.resource.data.estado in ['disponivel', 'em_andamento', 'entregue', 'em_revisao', 'concluida', 'exp_concedida']
+          && request.resource.data.atualizadoEm == request.time;
+        allow delete: if false;
+      }
+    }
+
+    // 4.5b NOTAS PEDAGOGICAS RESERVADAS DE QUEST (EXCLUSIVO Professor-Mestre)
+    match /notasQuest/{qid} {
+      allow read: if isProfessorDaCampanha(cid);
+      allow create, update: if isProfessorDaCampanha(cid)
+        && idValido40(qid)
+        && request.resource.data.keys().hasOnly(['questId', 'campanhaId', 'notasPedagogicas', 'atualizadoEm'])
+        && request.resource.data.campanhaId == cid && request.resource.data.questId == qid
+        && strMax(request.resource.data.notasPedagogicas, 1200)
+        && request.resource.data.atualizadoEm == request.time;
+      allow delete: if false;
+    }
+
+    // 4.6 HISTORICO ADMINISTRATIVO E PEDAGOGICO (EXCLUSIVO Professor-Mestre — protege Strikes e registros administrativos)
+    match /historico/{hid} {
+      allow read: if isProfessorDaCampanha(cid);
+      allow create: if isProfessorDaCampanhaApos(cid)
+        && idValido40(hid)
+        && request.resource.data.campanhaId == cid && request.resource.data.autorUid == request.auth.uid
+        && strMax(request.resource.data.resumo, 400) && request.resource.data.criadoEm == request.time;
+      allow update, delete: if false;
+    }
+
+    // 4.7 CRONICA NARRATIVA COLETIVA (acontecimentos explicitamente compartilhados com participantes ativos)
+    match /cronica/{hid} {
+      allow read: if isProfessorDaCampanha(cid) || isParticipanteAtivo(cid);
+      allow create: if isProfessorDaCampanha(cid)
+        && idValido40(hid)
+        && request.resource.data.keys().hasOnly(['campanhaId', 'autorUid', 'resumo', 'criadoEm'])
+        && request.resource.data.campanhaId == cid && request.resource.data.autorUid == request.auth.uid
+        && strMax(request.resource.data.resumo, 400) && request.resource.data.criadoEm == request.time;
+      allow update, delete: if false;
+    }
+  }
+ }
+}

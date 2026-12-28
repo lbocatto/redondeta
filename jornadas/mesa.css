@@ -1,0 +1,76 @@
+/* Redondeta v0.4.0 — Estilos da Mesa Coletiva do Professor-Mestre (cores solidas, zero degrade) */
+.mesa-banner{
+  background:var(--paper);border:1.5px solid var(--theme);border-top:5px solid var(--theme);
+  border-radius:14px;padding:16px;margin:12px 0;
+}
+.mesa-banner-top{
+  display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;
+}
+.mesa-cover-sm{
+  width:84px;height:84px;border-radius:10px;object-fit:cover;
+  border:2px solid var(--gold);background:var(--paper-alt);flex:none;
+}
+.mesa-title-wrap{display:flex;gap:12px;align-items:flex-start;min-width:0;flex:1 1 260px}
+.mesa-subtabs{
+  display:flex;flex-wrap:wrap;gap:6px;margin:14px 0 10px;
+  padding-bottom:8px;border-bottom:1.5px solid var(--line);
+}
+.mesa-subtab{
+  background:var(--paper-alt);border:1px solid var(--line);border-radius:8px;
+  padding:7px 12px;font-size:13.5px;font-weight:700;min-height:38px;cursor:pointer;
+}
+.mesa-subtab[aria-pressed="true"]{background:var(--theme);border-color:var(--theme);color:#fff}
+.mesa-bulk-bar{
+  background:var(--gold-soft);border:1.5px solid var(--gold);border-radius:11px;
+  padding:10px 12px;margin:10px 0;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;
+}
+.mesa-cards{
+  display:grid;grid-template-columns:repeat(auto-fill,minmax(305px,1fr));gap:14px;margin-top:12px;
+}
+.mesa-cards.compact{
+  grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:10px;
+}
+.mesa-card{
+  background:#fffefb;border:1.5px solid var(--line);border-top:4px solid var(--theme);
+  border-radius:12px;padding:13px;display:flex;flex-direction:column;gap:10px;
+}
+.mesa-card.selected{border-color:var(--theme);box-shadow:0 0 0 2px var(--theme)}
+.mesa-card.npc-card{border-top-color:var(--gold)}
+.mesa-card-head{display:grid;grid-template-columns:auto 58px minmax(0,1fr);gap:10px;align-items:start}
+.mesa-check{width:20px;height:20px;min-height:0;margin:4px 0 0;cursor:pointer;accent-color:var(--theme)}
+.mesa-portrait{
+  width:58px;height:58px;border-radius:10px;border:2px solid var(--theme);
+  background:var(--paper-alt);overflow:hidden;display:grid;place-items:center;
+  font:700 20px Georgia,serif;color:var(--theme);
+}
+.mesa-portrait img{width:100%;height:100%;object-fit:cover;display:block}
+.vital-bars{display:grid;gap:6px}
+.vital-row{display:grid;gap:3px;font-size:12.5px}
+.vital-row-head{display:flex;justify-content:space-between;font-weight:700}
+.vital-track{height:9px;border-radius:999px;background:#e6e1d3;overflow:hidden;border:1px solid var(--line)}
+.vital-fill-hp{height:100%;background:#b83c32}
+.vital-fill-hp.neg{background:#5e1410;width:100%!important}
+.vital-fill-foco{height:100%;background:#26738c}
+.mesa-stats-row{display:flex;flex-wrap:wrap;gap:5px}
+.mesa-actions{display:grid;grid-template-columns:1fr 1fr;gap:5px}
+.mesa-cards.compact .mesa-extra{display:none}
+.mesa-cards.compact .mesa-card.expanded .mesa-extra{display:block}
+.mesa-form{display:grid;gap:10px;margin-top:8px}
+.mesa-form label{display:grid;gap:4px;font-size:14px;font-weight:600}
+.mesa-form input,.mesa-form select,.mesa-form textarea{
+  width:100%;background:#fff;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font:inherit;font-size:15px;
+}
+.mesa-form-row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.mesa-mod-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.mesa-err{color:var(--danger);font-weight:700;font-size:13.5px;margin:2px 0}
+.mesa-err:empty{display:none}
+.invite-box{
+  background:var(--paper-alt);border:1px solid var(--line);border-radius:10px;padding:12px;margin:8px 0;
+}
+.invite-url{width:100%;font-family:ui-monospace,Consolas,monospace;font-size:12.5px;background:#fff}
+@media(max-width:560px){
+  .mesa-cards,.mesa-cards.compact{grid-template-columns:1fr}
+  .mesa-form-row2{grid-template-columns:1fr}
+  .mesa-actions{grid-template-columns:1fr}
+  .mesa-form input,.mesa-form select,.mesa-form textarea{font-size:16px}
+}

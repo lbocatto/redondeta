@@ -1,0 +1,39 @@
+/* Redondeta v0.4.0 — Estilos de navegacao entre ambientes e Minhas Campanhas (cores solidas, zero degrade) */
+.env-nav{
+  display:flex;flex-wrap:wrap;gap:8px;margin:12px 0 4px;
+  padding:8px;background:var(--paper);border:1.5px solid var(--line);border-radius:12px;
+}
+.env-tab{
+  flex:1 1 160px;min-height:42px;padding:8px 12px;border-radius:9px;
+  background:var(--paper-alt);border:1px solid var(--line);color:var(--ink);
+  font-weight:700;font-size:14.5px;cursor:pointer;text-align:center;
+}
+.env-tab[aria-selected="true"]{
+  background:var(--theme);border-color:var(--theme);color:#fff;
+}
+.camp-grid{
+  display:grid;grid-template-columns:repeat(auto-fill,minmax(285px,1fr));
+  gap:14px;margin-top:12px;
+}
+.camp-card{
+  background:#fffefb;border:1.5px solid var(--line);border-top:4px solid var(--gold);
+  border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px;
+}
+.camp-cover{
+  width:100%;height:126px;object-fit:cover;border-radius:8px;
+  border:1px solid var(--line);background:var(--paper-alt);display:block;
+}
+.camp-head{display:flex;justify-content:space-between;align-items:flex-start;gap:8px;flex-wrap:wrap}
+.camp-head h3{font-size:20px;margin:0;overflow-wrap:anywhere}
+.pending-box{
+  background:var(--warn-bg);border:1.5px solid #d8b36a;border-left:5px solid var(--warn);
+  border-radius:11px;padding:12px 14px;margin:12px 0;
+}
+.pending-item{
+  background:#fffefb;border:1px solid #d8b36a;border-radius:9px;padding:9px 11px;
+  margin-top:8px;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;
+}
+@media(max-width:480px){
+  .env-tab{flex:1 1 100%;font-size:14px}
+  .camp-grid{grid-template-columns:1fr}
+}

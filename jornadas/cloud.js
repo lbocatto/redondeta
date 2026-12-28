@@ -1,4 +1,4 @@
-import {serializar} from './leitura.js?v=035';
+import {serializar} from './leitura.js?v=040r2';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js';
 import * as A from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
 import * as D from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
@@ -696,10 +696,33 @@ export async function connect(config, callbacks) {
       assertSameUser();
     }
 
-    callbacks.onSessionChange({
-      user, verified: true, email: user.email || '', sessionSeq: myCloudSeq,
+    async function consultarPapelUsuario() {
+      assertSameUser();
+      try {
+        const snap = await D.getDocFromServer(D.doc(db, 'papeis', uid));
+        assertSameUser();
+        if (!snap.exists()) return { professorMestre: false, mestrinho: false, ativo: false, nomePublico: '' };
+        const d = snap.data() || {};
+        return {
+          professorMestre: Boolean(d.ativo && d.professorMestre),
+          mestrinho: Boolean(d.ativo && d.mestrinho),
+          ativo: Boolean(d.ativo),
+          nomePublico: typeof d.nomePublico === 'string' ? d.nomePublico.slice(0, 80) : ''
+        };
+      } catch (err) {
+        if (isSessionChangedError(err)) throw err;
+        return { professorMestre: false, mestrinho: false, ativo: false, nomePublico: '' };
+      }
+    }
+
+    const sessionApi = {
+      user, uid, db, auth, D,
+      verified: true, email: user.email || '', sessionSeq: myCloudSeq,
+      assertSameUser, isSessionChangedError, buildTinyThumbnail,
+      consultarPapelUsuario,
       listCharacters, listVersions, loadVersion, loadLegacyVersion, deleteVersion, removeRevision,
       consultarLink, mudarLink, saveCharacter, duplicateCharacter, setArchived
-    });
+    };
+    callbacks.onSessionChange(sessionApi);
   });
 }
